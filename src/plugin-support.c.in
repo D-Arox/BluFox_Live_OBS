@@ -25,7 +25,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 extern void blogva(int log_level, const char *format, va_list args);
 
 const char *PLUGIN_NAME = "@CMAKE_PROJECT_NAME@";
-const char *PLUGIN_VERSION = "@CMAKE_PROJECT_VERSION@";
+const char *PLUGIN_VERSION = "@PLUGIN_VERSION_FULL@";
 
 void obs_log(int log_level, const char *format, ...)
 {

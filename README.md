@@ -8,15 +8,18 @@ Your video goes from your PC to each platform directly; it never passes through 
 ## What it does
 
 - **Multistream.** Extra outputs for YouTube, Kick, Twitch and custom RTMP/RTMPS servers next to OBS's own stream.
-  Each output can start and stop with OBS's *Start Streaming* button or on its own from the dock.
+  One *Go live* button starts OBS's stream and every platform that is switched on; *End stream* stops them together
+  (after one question). Your recording is never stopped by the plugin.
 - **Shares the encoder when it can.** If a platform uses the same settings as your main stream, it shares the main
   encoder (no extra CPU/GPU work). Otherwise it gets its own encoder; the plugin shows the extra load before you go
   live.
 - **Per output:** resolution, bitrate, encoder, audio track, stream delay, and the canvas to stream (for example a
   vertical canvas from another plugin, on OBS 31.1 and newer). These sit behind *Advanced*; the defaults just work.
-- **A dock** with one clear status per platform (a coloured dot *and* a word), the live time, dropped frames, the
-  upload (what all platforms would need before you go live, what is in use while live), and one-line problem banners with a fix button ("Kick keeps reconnecting – Check key",
-  "Upload too low for 3 platforms – Lower Kick to 720p").
+- **A dock made for a glance.** A status band (grey *Offline*, red with the live time), your platforms as switches
+  with a coloured word (*Live*, *Starting*, *Reconnecting*, a problem in red with *Fix*), and one button. Upload,
+  dropped frames, chat speed, the next ad and moments sit under *Details*; settings, the internet test, setup and help
+  in the band's "…" menu. Anything that can't be used right now is hidden, not greyed out. Widen the dock past 760 px
+  and the chat moves into a second column; *Docks → BluFox Live Chat* gives the chat a dock of its own.
 - **Dropped frames in plain language.** Per platform: is it the network, the encoder or OBS's rendering, and what to
   do about it.
 - **Twitch rules.** Warns when another platform would look better than Twitch.
@@ -24,13 +27,18 @@ Your video goes from your PC to each platform directly; it never passes through 
   and raids in the dock, set the title, and make clips and markers. Everything else works without an account or when
   BluFox is down.
 - **Chat in the dock (with BluFox).** Your Twitch chat and, if you turned on YouTube chat in BluFox, your YouTube chat
-  in one read-only list, with the platform's icon on each line. Messages a moderator deletes disappear. This chat is
+  in one read-only list, with the platform's logo on each line. A message a moderator deletes is marked as deleted, its
+  text removed. This chat is
   **only for the dock**: the plugin never puts it into a scene, a source or your stream, because Twitch doesn't allow
   other platforms' chat on the Twitch stream.
-- **Upload test.** The setup can measure your upload with a 15-second test stream to your own Twitch server in Twitch's
-  bandwidth test mode (nothing appears on your channel) and explains the result. No speed test website is used; you
-  can always type the value in yourself.
-- **Update notice.** Tells you when a new release exists and links to it. It never downloads or installs anything.
+- **Internet test.** The last setup step measures your upload with a 15-second test stream to your own Twitch server in
+  Twitch's bandwidth test mode (nothing appears on your channel) and answers in a sentence ("Your internet can handle
+  2 platforms at 1080p60"). No speed test website is used.
+- **Updates.** Once a day (if enabled) the plugin looks at this repository's GitHub releases; betas only if you turn on
+  *Beta versions* (on by default only when you run a beta). On Windows, *Update to vX.Y.Z* downloads the release's
+  setup from GitHub, checks it against the SHA-256 published with the release (`SHA256SUMS.txt` and the release
+  notes) and, after *Restart OBS to finish*, installs it silently once OBS has closed. It never updates while you are
+  streaming or recording. On macOS and Linux you get a link to the release page.
 
 ## Install
 
@@ -48,8 +56,8 @@ The Windows build uses the OBS 33 layout (`blufox-live-obs.dll` next to the `dat
 the legacy `obs-plugins` folders, which OBS 34 will stop loading. Requires OBS Studio 31.1 or newer.
 
 Then start OBS. The setup opens once: connect BluFox or skip, add your platforms, check your upload. You find it again
-under **Tools → BluFox Live: setup**, the platforms under **Tools → BluFox Live: platforms**, and the dock under
-**Docks → BluFox Live**.
+under **Tools → BluFox Live setup** (or the dock's "…" menu), the platforms under **Tools → BluFox Live Platforms**,
+and the dock under **Docks → BluFox Live**.
 
 ## Where do I find my stream key?
 

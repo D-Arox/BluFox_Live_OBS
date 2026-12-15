@@ -31,6 +31,7 @@ account.
 ## Privacy
 
 The plugin only talks to the streaming platforms you configure (to send your stream to their ingest servers) and,
-when you are signed in to BluFox, to `*.blufox-studio.com`. If you leave the update check on, it reads the latest
-release tag from `api.github.com` once a day. There is **no analytics and no tracking**. See
+when you are signed in to BluFox, to `*.blufox-studio.com`. If you leave the update check on, it reads the
+release list from `api.github.com` once a day (and on Windows, when you choose to update, downloads the setup from
+this repository's GitHub releases). There is **no analytics and no tracking**. See
 [SECURITY.md](SECURITY.md) and [docs/API.md](docs/API.md) for exactly what is sent.

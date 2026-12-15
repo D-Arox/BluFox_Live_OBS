@@ -65,6 +65,11 @@ Destination *Config::find(const QString &id)
 	return nullptr;
 }
 
+const Destination *Config::find(const QString &id) const
+{
+	return const_cast<Config *>(this)->find(id);
+}
+
 QString Config::newId()
 {
 	return QUuid::createUuid().toString(QUuid::WithoutBraces);

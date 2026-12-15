@@ -43,6 +43,15 @@ All network access of the plugin itself goes through one small HTTP client that:
 - never follows redirects, verifies certificates and requires TLS 1.2 or newer,
 - caps responses at 1 MiB and runs on its own thread, so a slow server can't freeze OBS.
 
+Two narrow exceptions, both on Windows or on your own action only:
+
+- **The update download** (Windows) uses its own transfer: the first request must be exactly
+  `https://github.com/D-Arox/BluFox_Live_OBS/releases/download/<tag>/<file>`, and the only redirect it follows (by
+  hand, after checking it) is to `https://objects.githubusercontent.com/...`. Port 443, TLS 1.2+, certificates
+  verified, 64 MiB cap. See *Updates* below.
+- **Settings › a platform › Test connection** opens a TCP connection to that platform's own ingest server (with the
+  TLS handshake and certificate check for `rtmps://`) and closes it. Nothing is sent: no key, no video, no request.
+
 The allowlist parser is strict (no user info, no backslashes, no percent-encoded or IP hosts) and has its own unit
 tests ([tests/test_allowlist.cpp](tests/test_allowlist.cpp)).
 
@@ -88,9 +97,24 @@ it on your channel). It uses OBS's own stream settings when they are Twitch, oth
 
 ### Updates
 
-The plugin can tell you that a new version exists. Once a day (you can turn it off in Settings) it reads the tag of the
-latest GitHub release and, if it is newer, shows a link to the release page. **It never downloads, installs or runs
-anything.** The link is built by the plugin from the tag, not taken from the response.
+Once a day (you can turn it off in Settings) the plugin reads the list of this repository's GitHub releases from
+`api.github.com`. Pre-releases count only when *Beta versions* is on (off by default, unless the running version is
+itself a pre-release). Only tags, flags and asset names are read; links are built by the plugin from the tag.
+
+- **macOS and Linux:** you get a link to the release page. Nothing is downloaded.
+- **Windows:** *Update to vX.Y.Z* (dock "…" menu or Settings) downloads that release's
+  `BluFox-Live-OBS-windows-x64-setup.exe` from GitHub (hosts above), and reads the SHA-256 for that file from the
+  release's `SHA256SUMS.txt` and from the release notes. The setup is only kept when its SHA-256 matches; if both are
+  published they must agree, and if none is published nothing is downloaded. The file is hashed again right before it
+  runs. *Restart OBS to finish* starts it with `/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS`; Windows asks
+  for permission as for any installer, the setup signals the plugin once it runs, waits for OBS to close and opens OBS
+  again afterwards if you leave that ticked.
+- **Never while live.** No update is offered or started while OBS streams (its own stream or any platform here) or
+  records, because closing OBS would end it; an update that finished downloading waits until both have ended. The dock
+  and Settings say why.
+
+The checksum protects against a broken or swapped download, not against someone who controls this GitHub repository;
+code signing (see [CODE_SIGNING.md](CODE_SIGNING.md)) is what ties the setup to its publisher.
 
 ## Limits you should know about
 

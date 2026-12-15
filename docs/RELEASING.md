@@ -35,4 +35,8 @@ Until SignPath is set up, the workflow still runs: it skips signing, publishes t
 4. Check the GitHub Release: installers for Windows (signed or `-UNSIGNED`), macOS (`.pkg`), Linux (`.deb` and
    `.tar.xz`), and the checksums in the notes.
 
-The plugin's update check picks up the new release from `releases/latest` within a day.
+Every release carries `SHA256SUMS.txt` (sha256sum format) and the same list in its notes. The Windows self-update
+refuses a setup without a matching checksum, so never edit release assets by hand after publishing; publish a new
+version instead. The plugin's update check picks up the new release within a day (betas only for people with *Beta
+versions* on). The installer is built with Inno Setup 6.7.4, pinned and hash-checked in
+`.github/actions/setup-inno`.

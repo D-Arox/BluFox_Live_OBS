@@ -43,4 +43,14 @@ std::string formatDuration(int64_t seconds)
 	return buf;
 }
 
+std::string formatClock(int64_t seconds)
+{
+	if (seconds < 0)
+		seconds = 0;
+	char buf[32];
+	std::snprintf(buf, sizeof(buf), "%lld:%02lld:%02lld", static_cast<long long>(seconds / 3600),
+		      static_cast<long long>((seconds % 3600) / 60), static_cast<long long>(seconds % 60));
+	return buf;
+}
+
 } // namespace blufox

@@ -1,10 +1,36 @@
 <!DOCTYPE RCC>
 <RCC version="1.0">
   <qresource prefix="/blufox">
+    <file>icons/custom.svg</file>
+    <file>icons/fox.png</file>
+    <file>icons/kick.svg</file>
+    <file>icons/line-check.svg</file>
+    <file>icons/line-chevd.svg</file>
+    <file>icons/line-chevl.svg</file>
+    <file>icons/line-chevr.svg</file>
+    <file>icons/line-clip.svg</file>
+    <file>icons/line-copy.svg</file>
+    <file>icons/line-dots.svg</file>
+    <file>icons/line-download.svg</file>
+    <file>icons/line-edit.svg</file>
+    <file>icons/line-ext.svg</file>
+    <file>icons/line-gear.svg</file>
+    <file>icons/line-globe.svg</file>
+    <file>icons/line-help.svg</file>
+    <file>icons/line-info.svg</file>
+    <file>icons/line-layers.svg</file>
+    <file>icons/line-lock.svg</file>
+    <file>icons/line-marker.svg</file>
+    <file>icons/line-paste.svg</file>
+    <file>icons/line-plus.svg</file>
+    <file>icons/line-refresh.svg</file>
+    <file>icons/line-spin.svg</file>
+    <file>icons/line-title.svg</file>
+    <file>icons/line-trash.svg</file>
+    <file>icons/line-warn.svg</file>
+    <file>icons/line-wifi.svg</file>
+    <file>icons/line-x.svg</file>
     <file>icons/twitch.svg</file>
     <file>icons/youtube.svg</file>
-    <file>icons/kick.svg</file>
-    <file>icons/custom.svg</file>
-    <file>icons/blufox.svg</file>
   </qresource>
 </RCC>

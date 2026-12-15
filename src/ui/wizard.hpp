@@ -1,17 +1,24 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// First-run wizard: (1) connect BluFox or skip, (2) add platforms,
-// (3) quality check with the upload estimate.
+// Setup in three short steps: Connect (optional), Platforms, Ready. Each
+// screen asks one thing in big type and has one ember button, bottom right.
 #pragma once
 
+#include "controls.hpp"
 #include "theme.hpp"
 #include "widgets.hpp"
 
+#include "../core/speedtest.hpp"
+
 #include <QDialog>
-#include <QDoubleSpinBox>
+#include <QFrame>
 #include <QLabel>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QStackedWidget>
+#include <QTimer>
 #include <QVBoxLayout>
+
+#include <vector>
 
 namespace blufox {
 
@@ -19,56 +26,106 @@ class SetupWizard : public QDialog {
 	Q_OBJECT
 
 public:
-	explicit SetupWizard(QWidget *parent = nullptr);
-	static void showWizard(QWidget *parent);
+	enum Step { Connect = 0, Platforms = 1, Ready = 2 };
+	// One wizard at a time; 'step' is where it opens.
+	static void showWizard(QWidget *parent, int step = Connect);
+	// Only the Connect step (the dock's "Connect BluFox").
+	static void showConnect(QWidget *parent);
+
+protected:
+	void keyPressEvent(QKeyEvent *e) override;
+	void showEvent(QShowEvent *e) override;
 
 private:
-	QWidget *buildConnectStep();
-	QWidget *buildPlatformsStep();
-	QWidget *buildQualityStep();
-	void goTo(int step);
-	void refreshConnect();
-	void refreshPlatformList();
-	void refreshQuality();
-	void refreshSpeedTest();
-	void addFromForm();
-	void removeDestination(const QString &id);
+	SetupWizard(QWidget *parent, int step, bool connectOnly);
+
+	enum Page {
+		ConnectStart,
+		ConnectCode,
+		Connected,
+		CodeFailed,
+		Pick,
+		Key,
+		Checking,
+		Result,
+	};
+
+	QWidget *page(QVBoxLayout **layout);
+	void buildStepBar();
+	void setStep(int step);
+	void showPage(Page p);
+	void setFooter(QPushButton *left, QPushButton *quietRight, QPushButton *primary);
+	void applyTheme();
+	void focusMain();
+
+	void startConnect();
+	void refreshConnected();
+	void refreshTiles();
+	void pickNext();
+	void showKeyPage();
+	void saveKeyPage();
+	void startCheck();
+	void showResult(bool measured, SpeedResult result, const QString &failKey, SpeedTestBlock block);
+	void finish();
 
 	ThemeColors colors_;
-	int step_ = 0;
-	QLabel *stepLabel_;
+	bool connectOnly_ = false;
+	int step_ = Connect;
+	Page page_ = ConnectStart;
+	QFrame *stepBar_;
+	QFrame *stepBars_[3];
+	QLabel *stepLabels_[3];
 	QStackedWidget *pages_;
-	QPushButton *back_;
-	QPushButton *skip_;
-	QPushButton *next_;
+	QWidget *pageWidgets_[8];
+	QFrame *footer_;
+	QHBoxLayout *footerRow_;
 
-	// Step 1
-	QLabel *connectState_;
-	QPushButton *connect_;
-	DeviceCodePanel *devicePanel_;
+	// Connect
+	QPushButton *connectBtn_;
+	QPushButton *skipBtn_;
+	QPushButton *backBtn_;
+	QPushButton *nextBtn_;
+	QPushButton *skipRightBtn_;
+	QLabel *startFox_;
+	QLabel *code_;
+	QPushButton *openBrowser_;
+	QPushButton *copyCode_;
+	Spinner *waitSpinner_;
+	QString openUri_;
+	QString userCode_;
+	BigMark *connectedMark_;
+	QLabel *connectedAvatar_;
+	QLabel *connectedName_;
+	BigMark *failedMark_;
+	QLabel *failedTitle_;
+	QLabel *failedText_;
+	QPushButton *newCode_;
 
-	// Step 2
-	QStackedWidget *platformStack_;
-	PlatformPicker *picker_;
-	DestinationForm *form_;
-	QWidget *added_;
-	QVBoxLayout *addedRows_;
+	// Platforms
+	struct Tile {
+		Platform platform;
+		QPushButton *button;
+		QLabel *tick;
+		QLabel *sub;
+		QLabel *logo;
+	};
+	std::vector<Tile> tiles_;
+	std::vector<Platform> queue_;
+	size_t queueIndex_ = 0;
+	PlatformForm *form_;
+	QString formId_; // the destination the key page edits
+	bool formIsNew_ = true;
 
-	// Step 3
-	QDoubleSpinBox *uploadMbps_;
-	QPushButton *speedTest_;
-	QPushButton *speedTestCancel_;
-	QLabel *speedTestInfo_;
-	QLabel *speedTestResult_;
-	int plannedTotalKbps_ = 0;
-	QVBoxLayout *qualityRows_;
-	QWidget *qualityRowsHost_;
-	QLabel *total_;
-	QLabel *verdict_;
-	StatusDot *verdictDot_;
-	QPushButton *verdictAction_;
-	QVBoxLayout *suggestions_;
-	QWidget *suggestionsHost_;
+	// Ready
+	QProgressBar *checkBar_;
+	QLabel *checkText_;
+	QTimer checkTicker_;
+	qint64 checkStartMs_ = 0;
+	QVBoxLayout *resultLayout_;
+	QString lowerId_;
+	int lowerHeight_ = 0;
+	int lowerKbps_ = 0;
+	ChoiceCard *lowerChoice_ = nullptr;
 };
 
 } // namespace blufox

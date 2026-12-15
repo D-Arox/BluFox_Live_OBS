@@ -23,6 +23,7 @@ public:
 	bool save() const;
 
 	Destination *find(const QString &id);
+	const Destination *find(const QString &id) const;
 	static QString newId();
 
 	// Stream keys. All credential store access runs on secrets::Worker, so a

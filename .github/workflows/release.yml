@@ -53,14 +53,16 @@ jobs:
           name: windows-plugin-folder
           path: plugin
 
+      - name: Set up Inno Setup 6.7
+        id: inno
+        uses: ./.github/actions/setup-inno
+
       - name: Build installer with Inno Setup
         shell: pwsh
+        env:
+          ISCC: ${{ steps.inno.outputs.iscc }}
         run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) {
-            choco install innosetup --no-progress -y
-          }
-          & $iscc /DAppVersion=${{ steps.version.outputs.version }} `
+          & $env:ISCC /DAppVersion=${{ steps.version.outputs.version }} `
             /DSourceDir="${{ github.workspace }}\plugin" `
             /DOutputDir="${{ github.workspace }}\unsigned" `
             installer\windows\blufox-live-obs.iss
@@ -157,10 +159,18 @@ jobs:
           stable "artifacts/*-macos-universal-*/**/*.pkg" "BluFox-Live-OBS-macos.pkg"
           stable "artifacts/*-ubuntu-26.04-x86_64-*/**/*.deb" "BluFox-Live-OBS-linux-x86_64.deb"
           stable "artifacts/*-ubuntu-26.04-x86_64-*/**/*.tar.xz" "BluFox-Live-OBS-linux-x86_64.tar.xz"
+          # Machine-readable checksums (sha256sum format). The plugin's Windows
+          # self-update checks the setup against this file and the notes below.
+          (cd dist && sha256sum -- * > ../SHA256SUMS.txt) && mv SHA256SUMS.txt dist/
           {
             echo "### Checksums (SHA-256)"
             echo
-            for f in dist/*; do echo "    $(basename "$f"): $(sha256sum "$f" | cut -d' ' -f1)"; done
+            for f in dist/*; do
+              [[ "$(basename "$f")" == SHA256SUMS.txt ]] && continue
+              echo "    $(basename "$f"): $(sha256sum "$f" | cut -d' ' -f1)"
+            done
+            echo
+            echo "The same list is in SHA256SUMS.txt (check with: sha256sum -c SHA256SUMS.txt)." 
             echo
             ls dist/*.pkg >/dev/null 2>&1 || echo "**macOS build missing from this release** (GitHub's macOS runners were unavailable); it will follow in the next release."
             echo

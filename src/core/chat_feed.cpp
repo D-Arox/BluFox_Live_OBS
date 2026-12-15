@@ -15,12 +15,15 @@ bool ChatFeed::apply(const std::vector<ChatLine> &lines, const std::vector<ChatR
 {
 	bool changed = false;
 	for (const ChatRemoval &r : removed) {
-		const auto before = lines_.size();
-		lines_.erase(
-			std::remove_if(lines_.begin(), lines_.end(),
-				       [&](const ChatLine &l) { return l.platform == r.platform && l.id == r.id; }),
-			lines_.end());
-		changed = changed || lines_.size() != before;
+		for (ChatLine &l : lines_) {
+			if (l.platform != r.platform || l.id != r.id || l.deleted)
+				continue;
+			l.deleted = true;
+			l.name.clear();
+			l.text.clear();
+			l.color.clear();
+			changed = true;
+		}
 	}
 	for (const ChatLine &line : lines) {
 		if (line.id.empty() || contains(line.platform, line.id))

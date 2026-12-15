@@ -19,6 +19,10 @@ on:
         value: ${{ jobs.check-event.outputs.pluginName }}
 permissions:
   contents: read
+env:
+  # A v* tag build reports the full tag version (e.g. 0.2.0-beta.1); see
+  # cmake/common/bootstrap.cmake.
+  BLUFOX_RELEASE_TAG: ${{ github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && github.ref_name || '' }}
 jobs:
   check-event:
     name: Read build spec 🔎
@@ -192,8 +196,53 @@ jobs:
           path: ${{ github.workspace }}/release/${{ needs.check-event.outputs.pluginName }}-${{ needs.check-event.outputs.pluginVersion }}-windows-x64*.*
 
       - name: Upload plugin folder for the installer 📁
-        if: inputs.package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-plugin-folder
           path: ${{ github.workspace }}/release/${{ inputs.config }}/
+
+  windows-installer-check:
+    name: Windows installer (check) 📦
+    # Compiles the installer with the pinned Inno Setup on every build, runs it
+    # once on the runner and keeps screenshots of its pages as an artifact.
+    runs-on: windows-2022
+    needs: [check-event, windows-build]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-plugin-folder
+          path: plugin
+
+      - name: Set up Inno Setup 6.7
+        id: inno
+        uses: ./.github/actions/setup-inno
+
+      - name: Compile installer
+        env:
+          ISCC: ${{ steps.inno.outputs.iscc }}
+        run: |
+          & $env:ISCC /DAppVersion=${{ needs.check-event.outputs.pluginVersion }} `
+            /DSourceDir="${{ github.workspace }}\plugin" `
+            /DOutputDir="${{ github.workspace }}\installer-out" `
+            installer\windows\blufox-live-obs.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run installer and take screenshots
+        # Screenshots are for review only; a hiccup here never fails the build.
+        continue-on-error: true
+        run: .github/scripts/Installer-Screenshots.ps1 -Setup (Get-Item installer-out\*.exe).FullName -Out installer-shots
+
+      - name: Upload installer screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-screenshots
+          path: installer-shots/*.png
+          if-no-files-found: ignore

@@ -26,7 +26,9 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "multistream/speed_test.hpp"
 #include "net/blufox_api.hpp"
 #include "net/http_client.hpp"
+#include "net/ingest_probe.hpp"
 #include "net/update_check.hpp"
+#include "net/updater.hpp"
 #include "secrets/secret_worker.hpp"
 #include "ui/dock.hpp"
 #include "ui/i18n.hpp"
@@ -57,7 +59,9 @@ using namespace blufox;
 namespace {
 
 constexpr const char *kDockId = "blufox-live-dock";
+constexpr const char *kChatDockId = "blufox-live-chat";
 QPointer<BluFoxDock> g_dock;
+QPointer<ChatDockWidget> g_chatDock;
 bool g_shutDown = false;
 
 QWidget *mainWindow()
@@ -75,6 +79,8 @@ void shutdownPlugin()
 	OutputManager::instance().setFrontendReady(false);
 	OutputManager::instance().releaseAll();
 	BluFoxApi::instance().shutdown();
+	Updater::instance().shutdown();
+	waitForProbes();
 	HttpClient::instance().shutdown();
 	secrets::Worker::instance().shutdown();
 }
@@ -98,6 +104,22 @@ void onFrontendEvent(enum obs_frontend_event event, void *)
 			}
 			QTimer::singleShot(1500, mainWindow(), [] { SetupWizard::showWizard(mainWindow()); });
 		}
+		// The chat dock: while it is open, the main dock's Chat tab hides.
+		for (QWidget *w = g_chatDock; w; w = w->parentWidget()) {
+			if (auto *dw = qobject_cast<QDockWidget *>(w)) {
+				QObject::connect(dw, &QDockWidget::visibilityChanged, g_dock, [dw](bool) {
+					if (g_dock)
+						g_dock->setChatDocked(dw->isVisible());
+				});
+				if (g_dock)
+					g_dock->setChatDocked(dw->isVisible());
+				if (g_chatDock)
+					QObject::connect(g_chatDock->panel(), &ChatPanel::showInMainDock, dw,
+							 &QDockWidget::hide);
+				break;
+			}
+		}
+		Updater::instance().cleanUp();
 		QTimer::singleShot(10000, mainWindow(), [] { UpdateCheck::instance().checkIfDue(); });
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STARTING:
@@ -117,6 +139,8 @@ void onFrontendEvent(enum obs_frontend_event event, void *)
 	case OBS_FRONTEND_EVENT_THEME_CHANGED:
 		if (g_dock)
 			g_dock->applyTheme();
+		if (g_chatDock)
+			g_chatDock->applyTheme();
 		break;
 	case OBS_FRONTEND_EVENT_SCRIPTING_SHUTDOWN:
 	case OBS_FRONTEND_EVENT_EXIT:
@@ -140,13 +164,15 @@ bool obs_module_load(void)
 		delete g_dock;
 		obs_log(LOG_WARNING, "could not add the dock");
 	}
+	g_chatDock = new ChatDockWidget();
+	if (!obs_frontend_add_dock_by_id(kChatDockId, obs_module_text("Chat.DockTitle"), g_chatDock)) {
+		delete g_chatDock;
+		obs_log(LOG_WARNING, "could not add the chat dock");
+	}
 
 	auto *platforms =
 		static_cast<QAction *>(obs_frontend_add_tools_menu_qaction(obs_module_text("Menu.Platforms")));
-	QObject::connect(platforms, &QAction::triggered, [] {
-		SettingsDialog dialog(mainWindow());
-		dialog.exec();
-	});
+	QObject::connect(platforms, &QAction::triggered, [] { SettingsDialog::showSettings(mainWindow()); });
 	auto *wizard = static_cast<QAction *>(obs_frontend_add_tools_menu_qaction(obs_module_text("Menu.Wizard")));
 	QObject::connect(wizard, &QAction::triggered, [] { SetupWizard::showWizard(mainWindow()); });
 
