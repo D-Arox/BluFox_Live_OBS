@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The settings file: one versioned JSON file, written atomically (temp file
+// + rename through QSaveFile) with a backup copy next to it. Only needs
+// QtCore, so the load/save round trip is unit tested.
+//
+// Stream keys and the BluFox token are never part of this file.
+#pragma once
+
+#include "../core/platforms.hpp"
+#include "../core/quality.hpp"
+
+#include <QByteArray>
+#include <QString>
+#include <QVector>
+
+namespace blufox {
+
+constexpr int kConfigVersion = 1;
+
+struct Destination {
+	QString id; // random, used for the credential store account name
+	Platform platform = Platform::Custom;
+	QString name; // shown in the dock; defaults to the platform name
+	QString server;
+	bool enabled = true;
+	bool startWithObs = true;
+	EncoderMode encoderMode = EncoderMode::Auto;
+	QString encoderId = QStringLiteral("obs_x264");
+	int bitrateKbps = 6000;
+	int height = 1080;
+	int audioKbps = 160;
+	int audioTrack = 1;   // 1..6, OBS's audio tracks
+	int delaySeconds = 0; // stream delay for this output only
+	QString canvasUuid;   // empty: the main canvas
+
+	QString displayName() const;
+};
+
+struct ConfigData {
+	int version = kConfigVersion;
+	QVector<Destination> destinations;
+	bool wizardDone = false;
+	int uploadKbps = 0; // 0: unknown
+	bool updateCheckEnabled = true;
+	qint64 lastUpdateCheck = 0;
+	QString lastSeenTag;
+	bool dockChatOpen = true; // the dock's chat section is open (dock only, never on stream)
+};
+
+QByteArray serializeConfig(const ConfigData &data);
+// Returns false for anything that is not a settings object. Unknown fields
+// are ignored, missing fields get their defaults, values are clamped.
+bool parseConfig(const QByteArray &json, ConfigData &out);
+
+// Writes 'path' atomically, then refreshes 'path.bak'.
+bool saveConfigFile(const QString &path, const ConfigData &data);
+// Reads 'path', or 'path.bak' if 'path' is missing or damaged.
+bool loadConfigFile(const QString &path, ConfigData &out);
+
+} // namespace blufox

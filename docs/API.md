@@ -1,0 +1,119 @@
+# The BluFox API this plugin uses
+
+The authoritative contract lives in the BluFox main repository (`packages/shared/OBS_API.md`). This page lists exactly
+what this plugin sends and reads, so anyone can check it against the code in
+[`src/net/blufox_api.cpp`](../src/net/blufox_api.cpp). Everything here is optional: multistreaming works when you
+are signed out or when BluFox can't be reached.
+
+Base URL: `https://api.blufox-studio.com/api/v1/obs/`
+
+The HTTP client ([`src/net/http_client.cpp`](../src/net/http_client.cpp)) refuses every URL that is not `https://`,
+port 443, on `*.blufox-studio.com`. It never follows redirects. The base URL can be changed for development with the
+environment variable `BLUFOX_LIVE_API_BASE`, but only to another `https://*.blufox-studio.com/` address.
+
+Every request carries `User-Agent: BluFoxLiveOBS/<version>` and nothing else that identifies the PC.
+
+## Connecting: OAuth 2.0 Device Authorization Grant (RFC 8628)
+
+### `POST device/code` (no authentication)
+
+```json
+{ "client_id": "blufox-live-obs", "platform": "windows", "obs_version": "32.1.0", "plugin_version": "0.1.0" }
+```
+
+`platform` is `windows`, `macos` or `linux`. The versions are cut to 32 characters of letters, digits, space and
+`. _ + ( ) -`. No host name, no user name, no hardware id.
+
+The plugin reads `device_code`, `user_code`, `verification_uri`, `verification_uri_complete`, `expires_in` and
+`interval`. It shows `user_code` and `verification_uri`; "Open in browser" opens `verification_uri_complete` (the person
+still confirms on the page). Both URIs must pass the allowlist, otherwise the sign-in stops.
+
+### `POST device/token` (no authentication)
+
+```json
+{ "grant_type": "urn:ietf:params:oauth:grant-type:device_code", "device_code": "…", "client_id": "blufox-live-obs" }
+```
+
+Polled every `interval` seconds until the code expires.
+
+| Answer | What the plugin does |
+|---|---|
+| `200 {"access_token":"bflo_…","token_type":"Bearer",…}` | Checks the `bflo_` prefix and `Bearer` type, saves the token in the OS credential store, stops polling |
+| `400 {"error":"authorization_pending"}` | Keeps polling |
+| `400 {"error":"slow_down"}` | Uses the `interval` from the answer, or adds 5 s, and keeps polling |
+| `400 {"error":"access_denied"}` | Stops: "The sign-in was declined in the browser" |
+| `400 {"error":"expired_token"}` | Stops: "The code expired" |
+| `400 {"error":"invalid_client"}` / `unsupported_grant_type` | Stops |
+| network error, `429`, `5xx` | Keeps polling (5 s slower) until the code expires |
+
+The token is never written to a settings file or a log.
+
+## With the token
+
+Every call sends `Authorization: Bearer bflo_…`. A `401` on any call means the token was revoked (for example in
+**Settings → Connected apps**) or expired: the plugin deletes it from the credential store, the dock shows
+"BluFox was disconnected – Connect again", and multistreaming keeps going.
+
+| Route | Scope | Sent | Read | When |
+|---|---|---|---|---|
+| `GET channel` | `channel:read` | nothing | see below | every 20 s while OBS runs and you are connected |
+| `POST channel/title` | `channel:title` | `{"title":"…"}` (1–140 characters) | `200 {"ok":true}` | "Set title…" in the dock |
+| `POST stream` | `stream:report` | `{"state":"live"}` / `{"state":"ended"}` | `200 {"ok":true}` | when the first output goes live / the last one stops |
+| `POST clip` | `clip` | no body | `200 {"ok":true,…}` | "Clip" in the dock |
+| `POST marker` | `marker` | `{}` | `200 {"ok":true,…}` | "Marker" in the dock |
+| `GET chat?after=<cursor>` | `chat:read` | nothing | see below | while the dock's chat is open and the dock is visible |
+| `POST token/revoke` | – | `{}` with the token as Bearer | always `200` | "Disconnect" in Settings |
+
+`GET channel` fields the dock uses: `channel.displayName` (or `channel.login`), `live`, `startedAt`, `title`,
+`viewers`, `chatPerMinute`, `nextAdAt`, `momentsToday`, `lastRaid.{at,viewers,from}`, `can.{title,clip,marker}`.
+`null` means unknown and is shown as "—", never as 0. `lastRaid.from` is `null` for now, so the dock shows
+"Raid (38 viewers)". Buttons whose `can.*` is `false` are hidden or disabled.
+
+`channel.profileImageUrl` is loaded only when it is `https://static-cdn.jtvnw.net/…` (port 443), through a separate
+image allowlist that contains only that host: a plain GET with `Accept: image/png, image/jpeg`, **without** the
+`Authorization` header (the HTTP client refuses to send the token to any host but `*.blufox-studio.com`). At most
+512 KiB; the `Content-Type` must be `image/png` or `image/jpeg` and match the file's first bytes; at most
+1024×1024 pixels. When it is `null` or anything fails, the dock shows the first letter of `displayName`.
+
+### `GET chat?after=<cursor>`: the dock's chat
+
+A read-only list of the channel's Twitch chat and, when YouTube chat is on in BluFox, its YouTube chat. **Dock only:**
+the plugin shows it in its dock and never makes it an OBS source or puts it into a scene or an output (Twitch's Terms
+of Service forbid merged chat of other platforms on the Twitch stream).
+
+- Polled only while the chat section is open and the dock is visible. The first call has no `after`; later calls send
+  the last `cursor` (digits only). The next call comes after `pollMs` (kept between 2 and 60 seconds, longer after
+  errors).
+- Read: `lines[]` (`id`, `platform` = `twitch`/`youtube`, `at`, `name`, `color`, `text`, `bot`), `removed[]`
+  (`platform`, `id`: lines a moderator deleted, taken out of the dock), `cursor`, `chatOn` (false: BluFox's chat bot
+  is off, "no Twitch chat arrives"), `platforms.youtube`, `pollMs`. Lines already shown are not added twice; the dock
+  keeps the newest 200. Names, texts and ids are length-capped; a `color` that is not `#rrggbb` is ignored and every
+  name colour is adjusted to stay readable on the OBS theme.
+- `403 {"error":"insufficient_scope"}`: the connection was made before `chat:read` existed; the dock asks to connect
+  BluFox again (every other route keeps working). Other `403`: "Your role on this channel doesn't allow reading its
+  chat here". Network errors, `429` and `5xx`: retried, slower each time.
+- Nothing from the chat is stored on the PC or written to the log.
+
+Errors from the action routes are shown in plain language: `409 not_live` → "Works while you are live",
+`409 twitch` / `502` → "Twitch isn't answering", other `409` → "Twitch isn't set up for this in BluFox yet",
+`403` → "Your role on this channel doesn't allow this", `429` → "Too many at once".
+
+## Other destinations
+
+- **Profile picture:** `https://static-cdn.jtvnw.net/…` only, see above.
+- **Upload test (setup, only when you click it):** a 15-second RTMP(S) test stream to your own Twitch ingest server
+  (`*.twitch.tv` or `*.contribute.live-video.net` only), with your Twitch stream key plus `?bandwidthtest=true`
+  (Twitch's bandwidth test mode, not shown on your channel). Only while nothing is live. No speed test service, nothing
+  to BluFox. See [SECURITY.md](../SECURITY.md).
+
+## What the plugin never sends to BluFox
+
+Stream keys, ingest servers, the list or settings of your outputs, video, audio, your PC's name or your OS user name.
+Stream keys go only to each platform's own ingest server, through OBS's RTMP output.
+
+## The update check (GitHub, not BluFox)
+
+Once a day, if enabled in Settings: `GET https://api.github.com/repos/D-Arox/BluFox_Live_OBS/releases/latest` with
+its own allowlist that contains only `api.github.com`. Only `tag_name` is read. If it is a valid version (`v1.2.3`)
+and newer than the running one, the dock links to `https://github.com/D-Arox/BluFox_Live_OBS/releases/tag/<tag>`,
+a URL built by the plugin (it never uses a URL from the response). Nothing is downloaded or run.

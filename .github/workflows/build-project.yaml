@@ -1,0 +1,199 @@
+name: Build Project
+# Reusable build for Windows, macOS and Linux. Runs only on GitHub-hosted
+# runners. Never add self-hosted runners here: this repository is public, so
+# any pull request could run code on them.
+on:
+  workflow_call:
+    inputs:
+      config:
+        description: Build configuration
+        type: string
+        default: RelWithDebInfo
+      package:
+        description: Build installers (Windows .zip/.exe staging, macOS .pkg, Linux .deb)
+        type: boolean
+        default: false
+    outputs:
+      pluginName:
+        description: Plugin name from buildspec.json
+        value: ${{ jobs.check-event.outputs.pluginName }}
+permissions:
+  contents: read
+jobs:
+  check-event:
+    name: Read build spec 🔎
+    runs-on: ubuntu-24.04
+    outputs:
+      pluginName: ${{ steps.setup.outputs.pluginName }}
+      pluginVersion: ${{ steps.setup.outputs.pluginVersion }}
+      commitHash: ${{ steps.setup.outputs.commitHash }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read build spec
+        id: setup
+        run: |
+          echo "pluginName=$(jq -r .name buildspec.json)" >> "$GITHUB_OUTPUT"
+          echo "pluginVersion=$(jq -r .version buildspec.json)" >> "$GITHUB_OUTPUT"
+          echo "commitHash=${GITHUB_SHA:0:9}" >> "$GITHUB_OUTPUT"
+
+  macos-build:
+    name: Build for macOS 🍏
+    runs-on: macos-15
+    needs: check-event
+    defaults:
+      run:
+        shell: zsh --no-rcs --errexit --pipefail {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set Up Environment 🔧
+        run: |
+          print '::group::Enable Xcode 16.1'
+          sudo xcode-select --switch /Applications/Xcode_16.1.0.app/Contents/Developer
+          print '::endgroup::'
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: ${{ runner.os }}-ccache-${{ inputs.config }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-
+
+      - name: Build Plugin 🧱
+        uses: ./.github/actions/build-plugin
+        with:
+          target: macos-universal
+          config: ${{ inputs.config }}
+          codesign: false
+
+      - name: Package Plugin 📀
+        uses: ./.github/actions/package-plugin
+        with:
+          target: macos-universal
+          config: ${{ inputs.config }}
+          package: ${{ inputs.package }}
+          codesign: false
+          notarize: false
+
+      - name: Upload Artifacts 📡
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.check-event.outputs.pluginName }}-${{ needs.check-event.outputs.pluginVersion }}-macos-universal-${{ needs.check-event.outputs.commitHash }}
+          path: ${{ github.workspace }}/release/${{ needs.check-event.outputs.pluginName }}-${{ needs.check-event.outputs.pluginVersion }}-macos-universal.*
+
+  ubuntu-build:
+    name: Build for Ubuntu 26.04 🐧
+    # OBS 33 packages target Ubuntu 26.04. The runner is GitHub-hosted; the
+    # build itself runs in the official ubuntu:26.04 image.
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    needs: check-event
+    steps:
+      - name: Install build dependencies 🛍️
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git jq cmake ninja-build ccache pkg-config build-essential file dpkg-dev \
+            software-properties-common gpg-agent \
+            qt6-base-dev qt6-base-private-dev libqt6svg6-dev \
+            libcurl4-openssl-dev libsecret-1-dev libsimde-dev libgles2-mesa-dev
+          # libobs and obs-frontend-api: the OBS PPA when it has a build for
+          # this release, otherwise Ubuntu's own package.
+          if add-apt-repository --yes ppa:obsproject/obs-studio && apt-get update \
+              && apt-get install -y --no-install-recommends obs-studio; then
+            echo "Using OBS from the OBS PPA"
+          else
+            add-apt-repository --yes --remove ppa:obsproject/obs-studio || true
+            apt-get update
+            apt-get install -y --no-install-recommends obs-studio libobs-dev
+            echo "Using OBS from the Ubuntu archive"
+          fi
+          dpkg-query -W obs-studio
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build Plugin 🧱
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          cmake --preset ubuntu-ci-x86_64
+          cmake --build --preset ubuntu-ci-x86_64
+          cmake --install build_x86_64 --prefix release/${{ inputs.config }}
+
+      - name: Package Plugin 📀
+        if: inputs.package
+        run: |
+          cmake --build build_x86_64 --target package
+          mkdir -p release
+          mv build_x86_64/*.deb release/ 2>/dev/null || true
+
+      - name: Archive Plugin 🗜️
+        # Per-user layout: ~/.config/obs-studio/plugins/<name>/bin/64bit/<name>.so and .../data
+        run: |
+          plugin="${{ needs.check-event.outputs.pluginName }}"
+          name="${plugin}-${{ needs.check-event.outputs.pluginVersion }}-ubuntu-26.04-x86_64"
+          staging="staging/${plugin}"
+          mkdir -p "${staging}/bin/64bit" "${staging}/data"
+          find "release/${{ inputs.config }}" -name "${plugin}.so" -exec cp {} "${staging}/bin/64bit/" \;
+          cp -R data/. "${staging}/data/"
+          test -f "${staging}/bin/64bit/${plugin}.so"
+          tar -C staging -cJf "release/${name}.tar.xz" "${plugin}"
+
+      - name: Upload Artifacts 📡
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.check-event.outputs.pluginName }}-${{ needs.check-event.outputs.pluginVersion }}-ubuntu-26.04-x86_64-${{ needs.check-event.outputs.commitHash }}
+          path: |
+            release/*.tar.xz
+            release/*.deb
+
+  windows-build:
+    name: Build for Windows 🪟
+    runs-on: windows-2022
+    needs: check-event
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build Plugin 🧱
+        uses: ./.github/actions/build-plugin
+        with:
+          target: x64
+          config: ${{ inputs.config }}
+
+      - name: Package Plugin 📀
+        uses: ./.github/actions/package-plugin
+        with:
+          target: x64
+          config: ${{ inputs.config }}
+          package: ${{ inputs.package }}
+
+      - name: Upload Artifacts 📡
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.check-event.outputs.pluginName }}-${{ needs.check-event.outputs.pluginVersion }}-windows-x64-${{ needs.check-event.outputs.commitHash }}
+          path: ${{ github.workspace }}/release/${{ needs.check-event.outputs.pluginName }}-${{ needs.check-event.outputs.pluginVersion }}-windows-x64*.*
+
+      - name: Upload plugin folder for the installer 📁
+        if: inputs.package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-plugin-folder
+          path: ${{ github.workspace }}/release/${{ inputs.config }}/

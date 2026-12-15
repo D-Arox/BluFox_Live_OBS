@@ -1,0 +1,27 @@
+name: Pull Request
+run-name: ${{ github.event.pull_request.title }} pull request run 🚀
+# 'pull_request', never 'pull_request_target': pull requests from forks run
+# with a read-only token and no secrets.
+on:
+  pull_request:
+    paths-ignore:
+      - '**.md'
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: '${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}'
+  cancel-in-progress: true
+jobs:
+  check-format:
+    name: Check Formatting 🔍
+    uses: ./.github/workflows/check-format.yaml
+
+  unit-tests:
+    name: Unit Tests 🧪
+    uses: ./.github/workflows/unit-tests.yaml
+
+  build-project:
+    name: Build Project 🧱
+    uses: ./.github/workflows/build-project.yaml

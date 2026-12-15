@@ -1,0 +1,67 @@
+# Unit tests for the pure logic in src/core. They need no OBS, no Qt and no
+# network, so they build with any C++17 compiler:
+#   cmake -S tests -B build_tests && cmake --build build_tests && ctest --test-dir build_tests
+cmake_minimum_required(VERSION 3.16)
+project(blufox_live_obs_tests LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+set(CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../src/core")
+add_library(
+  blufox_core
+  STATIC
+  ${CORE_DIR}/avatar.cpp
+  ${CORE_DIR}/chat_feed.cpp
+  ${CORE_DIR}/contrast.cpp
+  ${CORE_DIR}/diagnose.cpp
+  ${CORE_DIR}/platforms.cpp
+  ${CORE_DIR}/presets.cpp
+  ${CORE_DIR}/quality.cpp
+  ${CORE_DIR}/speedtest.cpp
+  ${CORE_DIR}/status.cpp
+  ${CORE_DIR}/url.cpp
+  ${CORE_DIR}/version.cpp
+)
+target_include_directories(blufox_core PUBLIC ${CORE_DIR})
+
+if(MSVC)
+  target_compile_options(blufox_core PRIVATE /W4 /WX /utf-8)
+else()
+  target_compile_options(blufox_core PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+
+enable_testing()
+
+set(
+  _tests
+  test_allowlist
+  test_encoder
+  test_twitch_rules
+  test_version
+  test_upload
+  test_contrast
+  test_status
+  test_presets
+  test_diagnose
+  test_chat_feed
+  test_avatar
+  test_speedtest
+)
+foreach(_test IN LISTS _tests)
+  add_executable(${_test} ${_test}.cpp)
+  target_link_libraries(${_test} PRIVATE blufox_core)
+  add_test(NAME ${_test} COMMAND ${_test})
+endforeach()
+
+# The settings round trip needs QtCore (the settings file is read and written
+# with QJsonDocument and QSaveFile). Skipped with a message when Qt is missing.
+find_package(Qt6 COMPONENTS Core QUIET)
+if(Qt6Core_FOUND)
+  add_executable(test_config test_config.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/multistream/config_data.cpp)
+  target_include_directories(test_config PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src/multistream)
+  target_link_libraries(test_config PRIVATE blufox_core Qt6::Core)
+  add_test(NAME test_config COMMAND test_config)
+else()
+  message(WARNING "Qt6 Core not found: test_config (settings round trip) is not built")
+endif()

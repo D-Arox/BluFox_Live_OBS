@@ -1,0 +1,10 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+  <qresource prefix="/blufox">
+    <file>icons/twitch.svg</file>
+    <file>icons/youtube.svg</file>
+    <file>icons/kick.svg</file>
+    <file>icons/custom.svg</file>
+    <file>icons/blufox.svg</file>
+  </qresource>
+</RCC>

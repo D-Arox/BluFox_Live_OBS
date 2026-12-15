@@ -1,0 +1,35 @@
+# Exclude everything
+/*
+
+# Except for the project files
+!/.github
+!/build-aux
+!/cmake
+!/data
+!/docs
+!/installer
+!/src
+!/tests
+!.clang-format
+!.gersemirc
+!.gitignore
+!buildspec.json
+!CMakeLists.txt
+!CMakePresets.json
+!LICENSE
+!README.md
+!SECURITY.md
+!CONTRIBUTING.md
+!CODE_SIGNING.md
+
+# Exclude lock files
+*.lock.json
+
+# Exclude macOS legacy resource forks
+.DS_Store
+
+# Exclude CMake build number cache
+/cmake/.CMakeBuildNumber
+
+# Build folders inside allowed directories
+/tests/build*/

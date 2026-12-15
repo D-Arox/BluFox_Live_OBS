@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "check.hpp"
+#include "status.hpp"
+
+using namespace blufox;
+
+int main()
+{
+	CHECK(!pickBanner({}).has_value());
+	auto b = pickBanner({{IssueKind::UpdateAvailable, ""},
+			     {IssueKind::TwitchNotBest, "youtube"},
+			     {IssueKind::KeepsReconnecting, "kick"},
+			     {IssueKind::UploadTooLow, ""}});
+	CHECK(b.has_value() && b->kind == IssueKind::KeepsReconnecting && b->subject == "kick");
+
+	ReconnectTracker t(600, 3);
+	t.record(0);
+	t.record(100);
+	CHECK(!t.keepsReconnecting(100));
+	t.record(200);
+	CHECK(t.keepsReconnecting(200));
+	CHECK(!t.keepsReconnecting(601)); // the first one is out of the window
+	t.reset();
+	CHECK_EQ(t.count(700), 0);
+
+	CHECK_EQ(formatDuration(6130), std::string("1:42:10"));
+	CHECK_EQ(formatDuration(725), std::string("12:05"));
+	CHECK_EQ(formatDuration(-5), std::string("0:00"));
+
+	TEST_MAIN_END();
+}

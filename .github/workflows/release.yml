@@ -1,0 +1,183 @@
+name: Release
+# Builds a release from a v* tag on GitHub-hosted runners, signs the Windows
+# installer through SignPath Foundation when it is set up, and publishes a
+# GitHub Release. See docs/RELEASING.md and CODE_SIGNING.md.
+on:
+  push:
+    tags:
+      - 'v*'
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build-project:
+    name: Build Project 🧱
+    uses: ./.github/workflows/build-project.yaml
+    with:
+      config: Release
+      package: true
+
+  windows-installer:
+    name: Windows installer 📦
+    runs-on: windows-2022
+    needs: build-project
+    # Run even if a platform build was cancelled (GitHub's macOS queue): the Windows
+    # build's artifact is what this job needs, and download fails clearly without it.
+    if: ${{ always() }}
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read version
+        id: version
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          # Pre-release tags like v0.1.0-beta.1 build the buildspec version 0.1.0.
+          base="${tag%%-*}"
+          spec="$(jq -r .version buildspec.json)"
+          if [[ "$base" != "$spec" ]]; then
+            echo "::error::Tag v$tag does not match buildspec.json version $spec"
+            exit 1
+          fi
+          echo "version=$spec" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-plugin-folder
+          path: plugin
+
+      - name: Build installer with Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+          }
+          & $iscc /DAppVersion=${{ steps.version.outputs.version }} `
+            /DSourceDir="${{ github.workspace }}\plugin" `
+            /DOutputDir="${{ github.workspace }}\unsigned" `
+            installer\windows\blufox-live-obs.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload unsigned installer
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer-unsigned
+          path: unsigned/*.exe
+          if-no-files-found: error
+
+  sign-windows:
+    name: Sign Windows installer (SignPath) ✍️
+    runs-on: ubuntu-24.04
+    needs: windows-installer
+    permissions:
+      contents: read
+      actions: read # SignPath reads the unsigned artifact from this run
+    outputs:
+      signed: ${{ steps.check.outputs.configured }}
+    steps:
+      - name: Check SignPath configuration
+        id: check
+        env:
+          ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          PROJECT: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          HAS_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+        run: |
+          if [[ -n "$ORG" && -n "$PROJECT" && -n "$POLICY" && "$HAS_TOKEN" == "true" ]]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Windows installer is NOT signed::SignPath is not set up yet (repo variables SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG, SIGNPATH_SIGNING_POLICY_SLUG and secret SIGNPATH_API_TOKEN). The release is published with an unsigned installer. See docs/RELEASING.md."
+          fi
+
+      - name: Submit signing request
+        if: steps.check.outputs.configured == 'true'
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ needs.windows-installer.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+
+      - name: Upload signed installer
+        if: steps.check.outputs.configured == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer-signed
+          path: signed/*.exe
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release 🛫
+    runs-on: ubuntu-24.04
+    needs: [build-project, windows-installer, sign-windows]
+    # Publish whatever platforms finished; a missing macOS build is named in the notes.
+    if: ${{ always() && needs.windows-installer.result == 'success' && needs.sign-windows.result != 'failure' }}
+    permissions:
+      contents: write # create the release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+
+      - name: Collect release files
+        env:
+          SIGNED: ${{ needs.sign-windows.outputs.signed }}
+        run: |
+          mkdir -p dist
+          shopt -s nullglob globstar
+          if [[ "$SIGNED" == "true" ]]; then
+            cp artifacts/windows-installer-signed/*.exe dist/
+          else
+            for f in artifacts/windows-installer-unsigned/*.exe; do
+              cp "$f" "dist/$(basename "${f%.exe}")-UNSIGNED.exe"
+            done
+          fi
+          for f in artifacts/*-windows-x64-*/**/*.zip artifacts/*-macos-universal-*/**/*.{pkg,tar.xz} \
+                   artifacts/*-ubuntu-26.04-x86_64-*/**/*.{deb,tar.xz}; do
+            cp "$f" dist/
+          done
+          # Fixed-name copies so the website can link to .../releases/latest/download/<name>
+          # and the links keep working for every new version.
+          stable() { local src=( $1 ); [[ -e "${src[0]}" ]] && cp "${src[0]}" "dist/$2"; return 0; }
+          stable "dist/*.exe" "BluFox-Live-OBS-windows-x64-setup.exe"
+          stable "artifacts/*-windows-x64-*/**/*.zip" "BluFox-Live-OBS-windows-x64.zip"
+          stable "artifacts/*-macos-universal-*/**/*.pkg" "BluFox-Live-OBS-macos.pkg"
+          stable "artifacts/*-ubuntu-26.04-x86_64-*/**/*.deb" "BluFox-Live-OBS-linux-x86_64.deb"
+          stable "artifacts/*-ubuntu-26.04-x86_64-*/**/*.tar.xz" "BluFox-Live-OBS-linux-x86_64.tar.xz"
+          {
+            echo "### Checksums (SHA-256)"
+            echo
+            for f in dist/*; do echo "    $(basename "$f"): $(sha256sum "$f" | cut -d' ' -f1)"; done
+            echo
+            ls dist/*.pkg >/dev/null 2>&1 || echo "**macOS build missing from this release** (GitHub's macOS runners were unavailable); it will follow in the next release."
+            echo
+            if [[ "$SIGNED" == "true" ]]; then
+              echo "Free code signing provided by SignPath.io, certificate by SignPath Foundation."
+            else
+              echo "**The Windows installer in this release is not code-signed yet.**"
+            fi
+          } > notes.md
+          ls -la dist
+
+      - name: Create release (draft)
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          tag_name: ${{ github.ref_name }}
+          name: BluFox Live for OBS ${{ github.ref_name }}
+          body_path: notes.md
+          files: dist/*

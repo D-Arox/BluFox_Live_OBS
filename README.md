@@ -1,0 +1,100 @@
+# BluFox Live for OBS
+
+Multistream to Twitch, YouTube, Kick and custom RTMP(S) servers straight from your PC, plus your BluFox dock. Open
+source (GPL-2.0-or-later), free for everyone.
+
+Your video goes from your PC to each platform directly; it never passes through BluFox. Stream keys stay on your PC.
+
+## What it does
+
+- **Multistream.** Extra outputs for YouTube, Kick, Twitch and custom RTMP/RTMPS servers next to OBS's own stream.
+  Each output can start and stop with OBS's *Start Streaming* button or on its own from the dock.
+- **Shares the encoder when it can.** If a platform uses the same settings as your main stream, it shares the main
+  encoder (no extra CPU/GPU work). Otherwise it gets its own encoder; the plugin shows the extra load before you go
+  live.
+- **Per output:** resolution, bitrate, encoder, audio track, stream delay, and the canvas to stream (for example a
+  vertical canvas from another plugin, on OBS 31.1 and newer). These sit behind *Advanced*; the defaults just work.
+- **A dock** with one clear status per platform (a coloured dot *and* a word), the live time, dropped frames, the
+  upload (what all platforms would need before you go live, what is in use while live), and one-line problem banners with a fix button ("Kick keeps reconnecting – Check key",
+  "Upload too low for 3 platforms – Lower Kick to 720p").
+- **Dropped frames in plain language.** Per platform: is it the network, the encoder or OBS's rendering, and what to
+  do about it.
+- **Twitch rules.** Warns when another platform would look better than Twitch.
+- **BluFox (optional).** Sign in with a code to see your channel's profile picture, viewers, chat speed, the next ad
+  and raids in the dock, set the title, and make clips and markers. Everything else works without an account or when
+  BluFox is down.
+- **Chat in the dock (with BluFox).** Your Twitch chat and, if you turned on YouTube chat in BluFox, your YouTube chat
+  in one read-only list, with the platform's icon on each line. Messages a moderator deletes disappear. This chat is
+  **only for the dock**: the plugin never puts it into a scene, a source or your stream, because Twitch doesn't allow
+  other platforms' chat on the Twitch stream.
+- **Upload test.** The setup can measure your upload with a 15-second test stream to your own Twitch server in Twitch's
+  bandwidth test mode (nothing appears on your channel) and explains the result. No speed test website is used; you
+  can always type the value in yourself.
+- **Update notice.** Tells you when a new release exists and links to it. It never downloads or installs anything.
+
+## Install
+
+Download the latest release from [Releases](https://github.com/D-Arox/BluFox_Live_OBS/releases).
+
+| System | How | Where it goes |
+|---|---|---|
+| Windows | Run the installer, or unzip the `.zip` | `C:\ProgramData\obs-studio\plugins\blufox-live-obs\` (the OBS 33 plugin location) |
+| Windows, portable OBS | Unzip the `.zip` | `<your portable OBS folder>\plugins\blufox-live-obs\` |
+| macOS | Run the `.pkg` | `~/Library/Application Support/obs-studio/plugins/blufox-live-obs.plugin` |
+| Linux (Ubuntu 26.04) | `sudo apt install ./blufox-live-obs-*.deb` | system plugin folder |
+| Linux, per user | Unpack the `.tar.xz` | `~/.config/obs-studio/plugins/blufox-live-obs/` |
+
+The Windows build uses the OBS 33 layout (`blufox-live-obs.dll` next to the `data` folder) and is not installed into
+the legacy `obs-plugins` folders, which OBS 34 will stop loading. Requires OBS Studio 31.1 or newer.
+
+Then start OBS. The setup opens once: connect BluFox or skip, add your platforms, check your upload. You find it again
+under **Tools → BluFox Live: setup**, the platforms under **Tools → BluFox Live: platforms**, and the dock under
+**Docks → BluFox Live**.
+
+## Where do I find my stream key?
+
+The setup links to each platform's own help page: [Twitch](https://help.twitch.tv/s/article/twitch-stream-key-faq),
+[YouTube](https://support.google.com/youtube/answer/2907883),
+[Kick](https://help.kick.com/en/articles/7066931-how-to-stream-on-kick-com).
+
+## Privacy and security
+
+Stream keys and the BluFox token are kept in your system's credential store (Windows Credential Manager, macOS
+Keychain, Secret Service on Linux), never in a file. The plugin talks only to the platforms you add and, when you are
+signed in, to `*.blufox-studio.com` over HTTPS, plus Twitch's image server `static-cdn.jtvnw.net` for your channel's
+profile picture (without your BluFox token). No analytics, no tracking. Details: [SECURITY.md](SECURITY.md) and
+[docs/API.md](docs/API.md).
+
+## Code signing
+
+Free code signing provided by SignPath.io, certificate by SignPath Foundation. See [CODE_SIGNING.md](CODE_SIGNING.md).
+
+## Build from source
+
+Based on the official [obs-plugintemplate](https://github.com/obsproject/obs-plugintemplate) (CMake presets, GitHub
+Actions for Windows, macOS and Linux). The CI builds against the OBS, obs-deps and Qt versions pinned in
+`buildspec.json`.
+
+```sh
+# Linux (Ubuntu 26.04): OBS from the OBS PPA or the Ubuntu archive
+sudo apt install cmake ninja-build pkg-config build-essential obs-studio \
+  qt6-base-dev qt6-base-private-dev libqt6svg6-dev libcurl4-openssl-dev libsecret-1-dev libsimde-dev
+cmake --preset ubuntu-x86_64
+cmake --build --preset ubuntu-x86_64
+
+# Windows (Visual Studio 2022) and macOS (Xcode 16): dependencies are downloaded from buildspec.json
+cmake --preset windows-x64   # or: cmake --preset macos
+cmake --build --preset windows-x64
+```
+
+Unit tests need no OBS:
+
+```sh
+cmake -S tests -B build_tests && cmake --build build_tests && ctest --test-dir build_tests
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for code style and pull requests.
+
+## License
+
+GPL-2.0-or-later. See [LICENSE](LICENSE).
