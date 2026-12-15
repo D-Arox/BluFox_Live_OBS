@@ -465,6 +465,7 @@ begin
 
   { All set: a green tick above the heading. }
   FinishTick := TBitmapImage.Create(WizardForm);
+  FinishTick.BackColor := clNone; { no square behind the transparent PNG }
   FinishTick.Parent := WizardForm.FinishedPage;
   FinishTick.Left := WizardForm.FinishedHeadingLabel.Left;
   FinishTick.Top := WizardForm.FinishedHeadingLabel.Top;
@@ -485,6 +486,7 @@ begin
   Y := 0;
   for I := 0 to 3 do begin
     StepMarks[I] := TBitmapImage.Create(WizardForm);
+    StepMarks[I].BackColor := clNone; { no square behind the transparent PNG }
     StepMarks[I].Parent := WizardForm.InstallingPage;
     StepMarks[I].Left := 0;
     StepMarks[I].Top := Y;
