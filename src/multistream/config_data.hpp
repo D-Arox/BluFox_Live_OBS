@@ -41,6 +41,9 @@ struct ConfigData {
 	QVector<Destination> destinations;
 	bool wizardDone = false;
 	int uploadKbps = 0; // 0: unknown
+	// The upload test carried uploadKbps cleanly, so the upload is at least
+	// that (it may be faster). False: it is the line's limit as measured.
+	bool uploadAtLeast = false;
 	bool updateCheckEnabled = true;
 	qint64 lastUpdateCheck = 0;
 	QString lastSeenTag;

@@ -15,13 +15,14 @@ enum class OutputState { Off, Starting, Live, Reconnecting, Stopping, Error };
 // The problems the dock can show, most important first. Only one banner is
 // shown at a time: the one with the lowest value.
 enum class IssueKind {
-	OutputError,         // an output stopped with an error
-	KeepsReconnecting,   // 3+ reconnects within 10 minutes
-	UploadTooLow,        // estimate above the upload, or the output is congested
-	CombinedChatInScene, // combined chat overlay visible while Twitch is live
-	TwitchNotBest,       // another platform looks better than Twitch
-	BluFoxSignedOut,     // the token was revoked or expired
-	UpdateAvailable,     // a newer release exists
+	OutputError,           // an output stopped with an error
+	KeepsReconnecting,     // 3+ reconnects within 10 minutes
+	UploadTooLow,          // estimate above the upload, or the output is congested
+	CombinedChatInScene,   // combined chat overlay visible while Twitch is live
+	TwitchNotBest,         // another platform looks better than Twitch
+	TwitchAboveGuidelines, // OBS's own Twitch stream is above Twitch's guidelines (e.g. 1440p60)
+	BluFoxSignedOut,       // the token was revoked or expired
+	UpdateAvailable,       // a newer release exists
 };
 
 struct Issue {

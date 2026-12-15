@@ -598,7 +598,7 @@ void BluFoxDock::applyTheme()
 	marker_->setIcon(lineIconSet(QStringLiteral("marker"), c.text));
 	clip_->setIconSize(QSize(16, 16));
 	marker_->setIconSize(QSize(16, 16));
-	detailsToggle_->setColors(c.text2, c.text3);
+	detailsToggle_->setColors(c.text2, c.text3, c.focus);
 	chat_->applyTheme(c);
 	for (auto &entry : rows_) {
 		if (entry.second.toggle)
@@ -937,7 +937,10 @@ void BluFoxDock::refreshNotice(const QVector<OutputStatus> &statuses, bool live)
 		if (running(s.state) && s.congestion > 0.6f)
 			issues.push_back({IssueKind::UploadTooLow, std::string()});
 	}
-	const UploadAssessment upload = assessUpload(loads, cfg.uploadKbps);
+	// A clean upload test is a lower bound: above it nothing is known, so
+	// there is no warning (only congestion while live, above).
+	const UploadAssessment upload =
+		assessUpload(loads, cfg.uploadKbps, cfg.uploadAtLeast ? UploadBound::AtLeast : UploadBound::Measured);
 	if (upload.verdict == UploadVerdict::TooLow)
 		issues.push_back({IssueKind::UploadTooLow, std::string()});
 	twitchNoteKey_.clear();
@@ -956,6 +959,23 @@ void BluFoxDock::refreshNotice(const QVector<OutputStatus> &statuses, bool live)
 			if (twitchKey != cfg.twitchNoteDismissed)
 				for (const std::string &id : violations)
 					issues.push_back({IssueKind::TwitchNotBest, id});
+		}
+	}
+	// OBS's own stream to Twitch above Twitch's guidelines (e.g. 1440p60).
+	QString aboveKey;
+	VideoSettings aboveVideo;
+	if (!live) {
+		for (const NamedQuality &q : qualities) {
+			if (!q.name.empty() || q.platform != Platform::Twitch)
+				continue;
+			if (twitchMainAboveGuidelines(q.video,
+						      OutputManager::instance().mainStream().enhancedBroadcasting)) {
+				aboveVideo = q.video;
+				aboveKey = QStringLiteral("above:%1/%2").arg(q.video.height).arg(q.video.fps);
+				if (aboveKey != cfg.twitchNoteDismissed)
+					issues.push_back({IssueKind::TwitchAboveGuidelines, std::string()});
+			}
+			break;
 		}
 	}
 	if (tokenRejected_ && !BluFoxApi::instance().isSignedIn())
@@ -1061,6 +1081,22 @@ void BluFoxDock::refreshNotice(const QVector<OutputStatus> &statuses, bool live)
 			}
 			spec.actions.push_back(notNow([this, twitchKey] {
 				Config::instance().twitchNoteDismissed = twitchKey;
+				Config::instance().save();
+				QTimer::singleShot(0, this, &BluFoxDock::refresh);
+			}));
+			break;
+		}
+		case IssueKind::TwitchAboveGuidelines: {
+			// The plugin never changes OBS's settings: it says what to do and
+			// opens OBS's Settings.
+			spec.kind = QStringLiteral("warn");
+			spec.title = T("Twitch.Above.Title");
+			spec.text = T("Twitch.Above.Text").arg(qualityText(aboveVideo));
+			spec.actions.push_back({T("Main.OpenSettings"), "secondary", "", QString(), [] {
+							openObsSettings();
+						}});
+			spec.actions.push_back(notNow([this, aboveKey] {
+				Config::instance().twitchNoteDismissed = aboveKey;
 				Config::instance().save();
 				QTimer::singleShot(0, this, &BluFoxDock::refresh);
 			}));
@@ -1283,13 +1319,19 @@ void BluFoxDock::refreshDetails(const QVector<OutputStatus> &statuses)
 	}
 	const UploadFigure fig = uploadFigure(loads);
 	const int uploadKbps = Config::instance().uploadKbps;
+	const bool uploadAtLeast = Config::instance().uploadAtLeast;
 	const QString inUse = QString::number(fig.kbps / 1000.0, 'f', 1);
 	if (uploadKbps > 0) {
-		uploadValue_->setText(
-			T("Dock.Details.UploadOf").arg(inUse, QString::number(uploadKbps / 1000.0, 'f', 0)));
+		uploadValue_->setText(T(uploadAtLeast ? "Dock.Details.UploadOfAtLeast" : "Dock.Details.UploadOf")
+					      .arg(inUse, QString::number(uploadKbps / 1000.0, 'f', 0)));
 		const int pct = qBound(0, fig.kbps * 100 / uploadKbps, 100);
 		uploadMeter_->setValue(pct);
-		setTone(uploadMeter_, pct > 75 ? "warn" : "");
+		// Against a lower bound, only more than the test carried is a warning.
+		setTone(uploadMeter_,
+			uploadVerdict(fig.kbps, uploadKbps,
+				      uploadAtLeast ? UploadBound::AtLeast : UploadBound::Measured) == UploadVerdict::Ok
+				? ""
+				: "warn");
 		uploadMeter_->show();
 	} else {
 		uploadValue_->setText(T("Dock.Details.UploadMbps").arg(inUse));

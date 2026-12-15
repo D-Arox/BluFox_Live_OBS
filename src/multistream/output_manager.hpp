@@ -65,6 +65,9 @@ struct MainStreamInfo {
 	int audioKbps = 160;
 	int audioTrack = 1; // 1..6
 	bool hardwareEncoder = false;
+	// OBS's Enhanced Broadcasting (multitrack video) is on: the platform, not
+	// OBS's own output settings, picks the qualities.
+	bool enhancedBroadcasting = false;
 };
 
 class OutputManager : public QObject {

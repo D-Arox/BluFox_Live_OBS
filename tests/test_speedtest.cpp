@@ -46,11 +46,20 @@ int main()
 	CHECK(bandwidthTestKey("").empty());
 	CHECK(bandwidthTestKey("   ").empty());
 
-	// Test bitrate: 20 % above the plan, within bounds
+	// Test bitrate: half again the plan, so a clean run shows real room,
+	// within bounds (never above 20 Mbit/s on Twitch's test ingest)
 	CHECK_EQ(speedTestTargetKbps(0), kSpeedTestMinKbps);
-	CHECK_EQ(speedTestTargetKbps(10000), 12000);
-	CHECK_EQ(speedTestTargetKbps(50000), kSpeedTestMaxKbps);
 	CHECK_EQ(speedTestTargetKbps(-5), kSpeedTestMinKbps);
+	CHECK_EQ(speedTestTargetKbps(3000), kSpeedTestMinKbps); // 4500 is below the minimum
+	CHECK_EQ(speedTestTargetKbps(4000), 6000);
+	CHECK_EQ(speedTestTargetKbps(5800), 8700); // the 2-platform case from the beta report
+	CHECK_EQ(speedTestTargetKbps(10000), 15000);
+	CHECK_EQ(speedTestTargetKbps(13333), 19999);
+	CHECK_EQ(speedTestTargetKbps(13334), kSpeedTestMaxKbps);
+	CHECK_EQ(speedTestTargetKbps(50000), kSpeedTestMaxKbps);
+	CHECK_EQ(kSpeedTestMaxKbps, 20000);
+	CHECK_EQ(kSpeedTestSeconds, 15);
+	CHECK(speedTestTargetKbps(5800) > 5800);
 
 	// What to test against, and why not
 	SpeedTestBlock block = SpeedTestBlock::None;
@@ -86,6 +95,55 @@ int main()
 	CHECK(evaluateSpeedTest(run(12000, 6)).verdict == SpeedVerdict::Failed);
 	CHECK(evaluateSpeedTest(run(0, 15)).verdict == SpeedVerdict::Failed);
 	CHECK(evaluateSpeedTest({}).verdict == SpeedVerdict::Failed);
+
+	// What the result says. A clean run (AtLeast) is a lower bound: it fits
+	// when it carried what the platforms need, and it never says "too slow".
+	auto result = [](SpeedVerdict v, int kbps) {
+		SpeedResult r;
+		r.verdict = v;
+		r.measuredKbps = kbps;
+		r.suggestedUploadKbps = (kbps / 100) * 100;
+		return r;
+	};
+	// The beta report: 2 platforms need 5.8, the clean test carried about 7.
+	CHECK(speedTestMessage(result(SpeedVerdict::AtLeast, 6960), 5800) == SpeedMessage::Handled);
+	CHECK(speedTestMessage(result(SpeedVerdict::AtLeast, 7000), 5800) == SpeedMessage::Handled);
+	// Exactly what they need, and within the 5 % tolerance below it
+	CHECK(speedTestMessage(result(SpeedVerdict::AtLeast, 5800), 5800) == SpeedMessage::Handled);
+	CHECK(speedTestMessage(result(SpeedVerdict::AtLeast, 5524), 5800) == SpeedMessage::Handled);
+	CHECK(speedTestMessage(result(SpeedVerdict::AtLeast, 5500), 5800) == SpeedMessage::NotShown);
+	// The test sent less than needed: no verdict either way, never "too slow"
+	CHECK(speedTestMessage(result(SpeedVerdict::AtLeast, 3000), 5800) == SpeedMessage::NotShown);
+	for (int kbps : {500, 3000, 5800, 7000, 20000})
+		for (int needed : {0, 2000, 5800, 9000, 30000}) {
+			const SpeedMessage m = speedTestMessage(result(SpeedVerdict::AtLeast, kbps), needed);
+			CHECK(m == SpeedMessage::Handled || m == SpeedMessage::NotShown);
+		}
+	CHECK(speedTestMessage(result(SpeedVerdict::AtLeast, 7000), 0) == SpeedMessage::Handled);
+	// A capped run (20 Mbit/s) still fits what it carried
+	CHECK(speedTestMessage(result(SpeedVerdict::AtLeast, 20000), 19000) == SpeedMessage::Handled);
+
+	// Limited (drops or congestion): the figure is the line's limit
+	CHECK(speedTestMessage(result(SpeedVerdict::Limited, 5000), 5800) == SpeedMessage::TooSlow);
+	CHECK(speedTestMessage(result(SpeedVerdict::Limited, 5800), 5800) == SpeedMessage::TooSlow);
+	CHECK(speedTestMessage(result(SpeedVerdict::Limited, 7000), 5800) == SpeedMessage::Tight); // 83 %
+	CHECK(speedTestMessage(result(SpeedVerdict::Limited, 10000), 5800) == SpeedMessage::Fits);
+	// Boundaries: up to 75 % fits, up to 90 % is tight, above is too slow
+	CHECK(speedTestMessage(result(SpeedVerdict::Limited, 8000), 6000) == SpeedMessage::Fits);
+	CHECK(speedTestMessage(result(SpeedVerdict::Limited, 7999), 6000) == SpeedMessage::Tight);
+	CHECK(speedTestMessage(result(SpeedVerdict::Limited, 10000), 9000) == SpeedMessage::Tight);
+	CHECK(speedTestMessage(result(SpeedVerdict::Limited, 9999), 9000) == SpeedMessage::TooSlow);
+
+	// No result
+	CHECK(speedTestMessage(result(SpeedVerdict::Failed, 7000), 5800) == SpeedMessage::None);
+	CHECK(speedTestMessage(result(SpeedVerdict::AtLeast, 0), 5800) == SpeedMessage::None);
+	CHECK(speedTestMessage(SpeedResult(), 5800) == SpeedMessage::None);
+
+	// End to end: a clean run at the target for 5.8 Mbit/s fits; a congested
+	// run that only got 5 Mbit/s through is too slow.
+	CHECK(speedTestMessage(evaluateSpeedTest(run(speedTestTargetKbps(5800), 15)), 5800) == SpeedMessage::Handled);
+	CHECK(speedTestMessage(evaluateSpeedTest(run(5000, 15, 0, 0.6)), 5800) == SpeedMessage::TooSlow);
+	CHECK(speedTestMessage(evaluateSpeedTest(run(5000, 15, 2)), 5800) == SpeedMessage::TooSlow);
 
 	TEST_MAIN_END();
 }

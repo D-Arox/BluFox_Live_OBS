@@ -2,6 +2,9 @@
 #include "controls.hpp"
 
 #include <QEvent>
+#include <QFocusEvent>
+#include <QKeyEvent>
+#include <QMouseEvent>
 #include <QFontMetrics>
 #include <QImage>
 #include <QLinearGradient>
@@ -67,6 +70,29 @@ void clearLayout(QLayout *layout)
 
 // ---------------------------------------------------------------------------
 
+void KeyboardFocus::focusIn(const QWidget *w, const QFocusEvent *e)
+{
+	switch (e->reason()) {
+	case Qt::TabFocusReason:
+	case Qt::BacktabFocusReason:
+	case Qt::ShortcutFocusReason:
+		on_ = true;
+		break;
+	case Qt::MouseFocusReason:
+		on_ = false;
+		break;
+	case Qt::ActiveWindowFocusReason:
+	case Qt::PopupFocusReason:
+		break; // the window or a menu came back: as it was
+	default:
+		// Moved from code: Qt marks a window whose focus last moved by keyboard.
+		on_ = w->window() && w->window()->testAttribute(Qt::WA_KeyboardFocusChange);
+		break;
+	}
+}
+
+// ---------------------------------------------------------------------------
+
 Switch::Switch(QWidget *parent) : QCheckBox(parent)
 {
 	setCursor(Qt::PointingHandCursor);
@@ -109,12 +135,33 @@ void Switch::checkStateSet()
 	anim_.start();
 }
 
+void Switch::focusInEvent(QFocusEvent *e)
+{
+	keyFocus_.focusIn(this, e);
+	QCheckBox::focusInEvent(e);
+	update();
+}
+
+void Switch::keyPressEvent(QKeyEvent *e)
+{
+	keyFocus_.keyPressed();
+	update();
+	QCheckBox::keyPressEvent(e);
+}
+
+void Switch::mousePressEvent(QMouseEvent *e)
+{
+	keyFocus_.mousePressed();
+	update();
+	QCheckBox::mousePressEvent(e);
+}
+
 void Switch::paintEvent(QPaintEvent *)
 {
 	QPainter p(this);
 	p.setRenderHint(QPainter::Antialiasing);
 	const QRectF track(2, 2, 44, 26);
-	if (hasFocus()) {
+	if (keyFocus_.shows(this)) {
 		p.setPen(QPen(focus_, 2));
 		p.setBrush(Qt::NoBrush);
 		p.drawRoundedRect(track.adjusted(-1.5, -1.5, 1.5, 1.5), 14.5, 14.5);
@@ -384,11 +431,33 @@ void Disclosure::setSummary(const QString &summary)
 	update();
 }
 
-void Disclosure::setColors(const QColor &text, const QColor &summary)
+void Disclosure::setColors(const QColor &text, const QColor &summary, const QColor &focus)
 {
 	text_ = text;
 	summaryColor_ = summary;
+	focus_ = focus;
 	update();
+}
+
+void Disclosure::focusInEvent(QFocusEvent *e)
+{
+	keyFocus_.focusIn(this, e);
+	QToolButton::focusInEvent(e);
+	update();
+}
+
+void Disclosure::keyPressEvent(QKeyEvent *e)
+{
+	keyFocus_.keyPressed();
+	update();
+	QToolButton::keyPressEvent(e);
+}
+
+void Disclosure::mousePressEvent(QMouseEvent *e)
+{
+	keyFocus_.mousePressed();
+	update();
+	QToolButton::mousePressEvent(e);
 }
 
 QSize Disclosure::sizeHint() const
@@ -428,10 +497,12 @@ void Disclosure::paintEvent(QPaintEvent *)
 		p.drawText(QRect(sx, 0, width() - sx, height()), Qt::AlignVCenter | Qt::AlignLeft,
 			   QFontMetrics(sf).elidedText(summary_, Qt::ElideRight, width() - sx));
 	}
-	if (hasFocus()) {
-		p.setPen(QPen(textColor, 1, Qt::DotLine));
+	// A solid ring for keyboard focus only; no dotted rectangle, and nothing
+	// after a click.
+	if (keyFocus_.shows(this)) {
+		p.setPen(QPen(focus_.isValid() ? focus_ : palette().color(QPalette::Highlight), 2));
 		p.setBrush(Qt::NoBrush);
-		p.drawRoundedRect(QRectF(rect()).adjusted(1, 4, -1, -4), 6, 6);
+		p.drawRoundedRect(QRectF(rect()).adjusted(1, 3, -1, -3), 6, 6);
 	}
 }
 
@@ -637,14 +708,35 @@ int ChoiceCard::heightForWidth(int w) const
 	return 12 + th + 2 + sh + 12;
 }
 
+void ChoiceCard::focusInEvent(QFocusEvent *e)
+{
+	keyFocus_.focusIn(this, e);
+	QRadioButton::focusInEvent(e);
+	update();
+}
+
+void ChoiceCard::keyPressEvent(QKeyEvent *e)
+{
+	keyFocus_.keyPressed();
+	update();
+	QRadioButton::keyPressEvent(e);
+}
+
+void ChoiceCard::mousePressEvent(QMouseEvent *e)
+{
+	keyFocus_.mousePressed();
+	update();
+	QRadioButton::mousePressEvent(e);
+}
+
 void ChoiceCard::paintEvent(QPaintEvent *)
 {
 	QPainter p(this);
 	p.setRenderHint(QPainter::Antialiasing);
 	const bool on = isChecked();
+	const bool ring = keyFocus_.shows(this);
 	const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
-	p.setPen(QPen(hasFocus() ? colors_.focus : (on ? colors_.ember : colors_.buttonBorder),
-		      on || hasFocus() ? 2 : 1));
+	p.setPen(QPen(ring ? colors_.focus : (on ? colors_.ember : colors_.buttonBorder), on || ring ? 2 : 1));
 	p.setBrush(colors_.base);
 	p.drawRoundedRect(r, 10, 10);
 	// indicator

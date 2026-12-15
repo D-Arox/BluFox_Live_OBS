@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "speedtest.hpp"
+#include "quality.hpp"
 #include "url.hpp"
 
 #include <algorithm>
@@ -37,7 +38,7 @@ std::string bandwidthTestKey(std::string_view key)
 int speedTestTargetKbps(int plannedTotalKbps)
 {
 	const long long planned = plannedTotalKbps > 0 ? plannedTotalKbps : 0;
-	const long long withRoom = planned + planned / 5; // 20 % above the plan
+	const long long withRoom = planned + planned / 2; // 50 % above the plan
 	return static_cast<int>(std::clamp<long long>(withRoom, kSpeedTestMinKbps, kSpeedTestMaxKbps));
 }
 
@@ -95,6 +96,30 @@ SpeedResult evaluateSpeedTest(const std::vector<SpeedSample> &samples)
 	if (result.measuredKbps <= 0)
 		result.verdict = SpeedVerdict::Failed;
 	return result;
+}
+
+SpeedMessage speedTestMessage(const SpeedResult &result, int neededKbps)
+{
+	if (result.verdict == SpeedVerdict::Failed || result.measuredKbps <= 0)
+		return SpeedMessage::None;
+	if (result.verdict == SpeedVerdict::AtLeast) {
+		// The line carried everything the test sent. If that was at least
+		// what the platforms need, they fit; if the test sent less, it shows
+		// nothing about them either way.
+		return uploadVerdict(neededKbps, result.measuredKbps, UploadBound::AtLeast) == UploadVerdict::Ok
+			       ? SpeedMessage::Handled
+			       : SpeedMessage::NotShown;
+	}
+	switch (uploadVerdict(neededKbps, result.measuredKbps, UploadBound::Measured)) {
+	case UploadVerdict::Ok:
+	case UploadVerdict::Unknown:
+		return SpeedMessage::Fits;
+	case UploadVerdict::Tight:
+		return SpeedMessage::Tight;
+	case UploadVerdict::TooLow:
+		break;
+	}
+	return SpeedMessage::TooSlow;
 }
 
 } // namespace blufox

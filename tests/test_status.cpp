@@ -12,6 +12,14 @@ int main()
 			     {IssueKind::KeepsReconnecting, "kick"},
 			     {IssueKind::UploadTooLow, ""}});
 	CHECK(b.has_value() && b->kind == IssueKind::KeepsReconnecting && b->subject == "kick");
+	// OBS's Twitch stream above Twitch's guidelines: after the Twitch-first
+	// note, before the sign-in and update notes.
+	b = pickBanner({{IssueKind::UpdateAvailable, ""},
+			{IssueKind::BluFoxSignedOut, ""},
+			{IssueKind::TwitchAboveGuidelines, ""}});
+	CHECK(b.has_value() && b->kind == IssueKind::TwitchAboveGuidelines);
+	b = pickBanner({{IssueKind::TwitchAboveGuidelines, ""}, {IssueKind::TwitchNotBest, "youtube"}});
+	CHECK(b.has_value() && b->kind == IssueKind::TwitchNotBest);
 
 	ReconnectTracker t(600, 3);
 	t.record(0);

@@ -25,8 +25,10 @@ bool isTwitchIngest(std::string_view serverUrl);
 // The key in bandwidth test mode, or empty when there is no usable key.
 std::string bandwidthTestKey(std::string_view key);
 
-// How fast the test stream sends: a little above what the platforms will need
-// together, at least kSpeedTestMinKbps and at most kSpeedTestMaxKbps.
+// How fast the test stream sends: half again what the platforms will need
+// together, so a clean run shows real room, at least kSpeedTestMinKbps and at
+// most kSpeedTestMaxKbps. The test can only show what it sends: a clean run
+// at 9 Mbit/s says the upload is at least 9 Mbit/s, never that it is only 9.
 int speedTestTargetKbps(int plannedTotalKbps);
 
 // Why the test can't run right now (None: it can).
@@ -75,5 +77,19 @@ struct SpeedResult {
 };
 
 SpeedResult evaluateSpeedTest(const std::vector<SpeedSample> &samples);
+
+// What the result screen says, for platforms that need 'neededKbps' together.
+// Only a Limited result (drops or congestion) can say "too slow" or "tight":
+// an AtLeast result is a lower bound and never a ceiling.
+enum class SpeedMessage {
+	None,     // no result: the test failed
+	Handled,  // AtLeast and it carried what they need: it fits
+	NotShown, // AtLeast, but the test sent less than they need: no verdict, test again
+	Fits,     // Limited, but what it carried leaves enough room
+	Tight,    // Limited: what it carried is just about what they need
+	TooSlow,  // Limited: it carried less than they need
+};
+
+SpeedMessage speedTestMessage(const SpeedResult &result, int neededKbps);
 
 } // namespace blufox

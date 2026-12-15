@@ -89,6 +89,7 @@ QByteArray serializeConfig(const ConfigData &data)
 	root["version"] = kConfigVersion;
 	root["wizard_done"] = data.wizardDone;
 	root["upload_kbps"] = data.uploadKbps;
+	root["upload_at_least"] = data.uploadAtLeast;
 	root["update_check"] = data.updateCheckEnabled;
 	root["last_update_check"] = static_cast<double>(data.lastUpdateCheck);
 	root["last_seen_tag"] = data.lastSeenTag;
@@ -137,6 +138,7 @@ bool parseConfig(const QByteArray &json, ConfigData &out)
 	data.version = clampInt(root["version"], kConfigVersion, 1, 1000000);
 	data.wizardDone = boolOr(root["wizard_done"], false);
 	data.uploadKbps = clampInt(root["upload_kbps"], 0, 0, 10000000);
+	data.uploadAtLeast = boolOr(root["upload_at_least"], false);
 	data.updateCheckEnabled = boolOr(root["update_check"], true);
 	data.lastUpdateCheck =
 		root["last_update_check"].isDouble() ? static_cast<qint64>(root["last_update_check"].toDouble()) : 0;

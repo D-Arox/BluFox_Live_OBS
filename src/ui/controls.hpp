@@ -32,6 +32,22 @@ void setTone(QWidget *w, const char *tone);
 
 QLabel *makeLabel(const QString &text, const char *objectName, QWidget *parent, bool wrap = false);
 
+// Whether a custom-painted part shows its focus ring: only for keyboard focus
+// (Tab, Shift+Tab, a shortcut, or a key pressed while it has focus), never
+// after a mouse click. A window or popup coming back keeps what it was; focus
+// moved from code (e.g. arrow keys between choice cards) follows whether the
+// window's focus last moved by keyboard. Keyboard users always see where they are.
+class KeyboardFocus {
+public:
+	void focusIn(const QWidget *w, const QFocusEvent *e);
+	void keyPressed() { on_ = true; }
+	void mousePressed() { on_ = false; }
+	bool shows(const QWidget *w) const { return on_ && w->hasFocus(); }
+
+private:
+	bool on_ = false;
+};
+
 // The board's switch: a 44 x 26 track with a 20 px knob. A QCheckBox
 // underneath, so keyboards and screen readers get a normal check box.
 class Switch : public QCheckBox {
@@ -47,8 +63,12 @@ protected:
 	bool hitButton(const QPoint &) const override { return true; }
 	void nextCheckState() override;
 	void checkStateSet() override;
+	void focusInEvent(QFocusEvent *e) override;
+	void keyPressEvent(QKeyEvent *e) override;
+	void mousePressEvent(QMouseEvent *e) override;
 
 private:
+	KeyboardFocus keyFocus_;
 	QColor on_{0xff, 0x6a, 0x3d};
 	QColor off_{0x4a, 0x4f, 0x5e};
 	QColor focus_{0xff, 0x9a, 0x6b};
@@ -155,15 +175,20 @@ class Disclosure : public QToolButton {
 public:
 	Disclosure(const QString &text, QWidget *parent = nullptr);
 	void setSummary(const QString &summary);
-	void setColors(const QColor &text, const QColor &summary);
+	// 'focus' is the keyboard focus ring; invalid: the palette's highlight.
+	void setColors(const QColor &text, const QColor &summary, const QColor &focus = QColor());
 	QSize sizeHint() const override;
 
 protected:
 	void paintEvent(QPaintEvent *) override;
+	void focusInEvent(QFocusEvent *e) override;
+	void keyPressEvent(QKeyEvent *e) override;
+	void mousePressEvent(QMouseEvent *e) override;
 
 private:
+	KeyboardFocus keyFocus_;
 	QString summary_;
-	QColor text_, summaryColor_;
+	QColor text_, summaryColor_, focus_;
 };
 
 // The 52 px round mark on result screens: ok (tick), warn, info.
@@ -232,8 +257,12 @@ public:
 protected:
 	void paintEvent(QPaintEvent *) override;
 	bool hitButton(const QPoint &) const override { return true; }
+	void focusInEvent(QFocusEvent *e) override;
+	void keyPressEvent(QKeyEvent *e) override;
+	void mousePressEvent(QMouseEvent *e) override;
 
 private:
+	KeyboardFocus keyFocus_;
 	QString title_, sub_;
 	ThemeColors colors_;
 };

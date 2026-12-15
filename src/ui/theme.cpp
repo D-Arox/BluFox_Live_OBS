@@ -228,6 +228,7 @@ QString sharedRules()
 %R QPushButton[h="36"] { min-height: 32px; }
 %R QPushButton[h="34"] { min-height: 30px; padding: 0 14px; }
 %R QPushButton[h="32"] { min-height: 28px; padding: 0 12px; font-size: 14px; }
+%R QAbstractButton { outline: none; }
 %R QPushButton[kind]:focus { border: 2px solid @focus; }
 %R QPushButton[kind="link"]:focus { border: 0; background: @raised; }
 %R QToolButton:focus { border: 2px solid @focus; }

@@ -13,6 +13,7 @@ int main()
 	ConfigData data;
 	data.wizardDone = true;
 	data.uploadKbps = 23500;
+	data.uploadAtLeast = true;
 	data.updateCheckEnabled = false;
 	data.lastUpdateCheck = 1765700000;
 	data.lastSeenTag = QStringLiteral("v1.2.0");
@@ -60,6 +61,7 @@ int main()
 		CHECK_EQ(back.version, kConfigVersion);
 		CHECK(back.wizardDone);
 		CHECK_EQ(back.uploadKbps, 23500);
+		CHECK(back.uploadAtLeast);
 		CHECK(!back.updateCheckEnabled);
 		CHECK_EQ(back.lastUpdateCheck, qint64(1765700000));
 		CHECK(back.lastSeenTag == QStringLiteral("v1.2.0"));
@@ -132,6 +134,7 @@ int main()
 		CHECK(out.mainWithGoLive);            // missing: Go live starts OBS's own stream
 		CHECK(!out.dockDetailsOpen);
 		CHECK(out.reopenObsAfterUpdate);
+		CHECK(!out.uploadAtLeast); // missing: the figure is taken as the line's limit
 		if (!out.destinations.isEmpty()) {
 			const Destination &d = out.destinations[0];
 			CHECK(d.platform == Platform::Custom);
