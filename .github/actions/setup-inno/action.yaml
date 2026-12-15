@@ -20,8 +20,23 @@ runs:
         # The hash jrsoftware.org publishes for innosetup-6.7.4.exe (in its
         # signed .issig file, files.jrsoftware.org/is/6/innosetup-6.7.4.exe.issig).
         $sha256 = 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c'
+        # ISCC.exe carries no version resource (it reads 0.0.0.0) and its banner
+        # has no version either, so ask its preprocessor: Ver is the compiler's
+        # version, and Output=no compiles without writing a setup.
+        function Get-IsccVersion([string]$path) {
+          if (-not (Test-Path $path)) { return '' }
+          $probe = Join-Path $env:RUNNER_TEMP 'iscc-version.iss'
+          @(
+            '#pragma message "ISCC_VERSION=" + DecodeVer(Ver, 3)',
+            '[Setup]', 'AppName=probe', 'AppVersion=1', 'DefaultDirName=probe', 'Output=no'
+          ) | Set-Content -Path $probe -Encoding utf8
+          $out = (& $path '/Q' $probe 2>&1 | Out-String)
+          if ($out -notmatch 'ISCC_VERSION=(\d+\.\d+\.\d+)') { $out = (& $path $probe 2>&1 | Out-String) }
+          if ($out -match 'ISCC_VERSION=(\d+\.\d+\.\d+)') { return $Matches[1] }
+          return ''
+        }
         $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-        $have = if (Test-Path $iscc) { (Get-Item $iscc).VersionInfo.ProductVersion } else { '' }
+        $have = Get-IsccVersion $iscc
         if ($have -and $have.StartsWith($want)) {
           Write-Output "Runner has Inno Setup $have"
         } else {
@@ -52,7 +67,7 @@ runs:
             '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', "/DIR=$dir")
           if ($p.ExitCode -ne 0) { throw "Inno Setup installer exited with $($p.ExitCode)" }
           $iscc = Join-Path $dir 'ISCC.exe'
-          $have = (Get-Item $iscc).VersionInfo.ProductVersion
+          $have = Get-IsccVersion $iscc
           if (-not $have.StartsWith($want)) { throw "Installed ISCC is $have, expected $want" }
         }
         "iscc=$iscc" >> $env:GITHUB_OUTPUT
