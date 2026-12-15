@@ -172,7 +172,7 @@ jobs:
             echo
             echo "The same list is in SHA256SUMS.txt (check with: sha256sum -c SHA256SUMS.txt)." 
             echo
-            ls dist/*.pkg >/dev/null 2>&1 || echo "**macOS build missing from this release** (GitHub's macOS runners were unavailable); it will follow in the next release."
+            ls dist/*.pkg >/dev/null 2>&1 || echo "**No macOS build in this release.** macOS packages come after the beta."
             echo
             if [[ "$SIGNED" == "true" ]]; then
               echo "Free code signing provided by SignPath.io, certificate by SignPath Foundation."

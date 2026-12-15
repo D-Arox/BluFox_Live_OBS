@@ -46,6 +46,9 @@ jobs:
     name: Build for macOS 🍏
     runs-on: macos-15
     needs: check-event
+    # Off during the beta: GitHub's macOS runners often queue for a long time.
+    # Turn it back on by setting the repository variable BUILD_MACOS to true.
+    if: ${{ vars.BUILD_MACOS == 'true' }}
     defaults:
       run:
         shell: zsh --no-rcs --errexit --pipefail {0}
