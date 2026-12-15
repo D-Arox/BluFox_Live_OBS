@@ -121,12 +121,13 @@ void Switch::paintEvent(QPaintEvent *)
 	}
 	QColor fill = off_;
 	if (pos_ > 0.0) {
-		fill = QColor::fromRgbF(off_.redF() + (on_.redF() - off_.redF()) * pos_,
-					off_.greenF() + (on_.greenF() - off_.greenF()) * pos_,
-					off_.blueF() + (on_.blueF() - off_.blueF()) * pos_);
+		const float t = static_cast<float>(pos_);
+		fill = QColor::fromRgbF(off_.redF() + (on_.redF() - off_.redF()) * t,
+					off_.greenF() + (on_.greenF() - off_.greenF()) * t,
+					off_.blueF() + (on_.blueF() - off_.blueF()) * t);
 	}
 	if (!isEnabled())
-		fill.setAlphaF(0.5);
+		fill.setAlphaF(0.5f);
 	p.setPen(Qt::NoPen);
 	p.setBrush(fill);
 	p.drawRoundedRect(track, 13, 13);
@@ -457,7 +458,7 @@ void BigMark::paintEvent(QPaintEvent *)
 	QPainter p(this);
 	p.setRenderHint(QPainter::Antialiasing);
 	QColor bg = color_;
-	bg.setAlphaF(0.14);
+	bg.setAlphaF(0.14f);
 	p.setPen(Qt::NoPen);
 	p.setBrush(bg);
 	p.drawEllipse(QRectF(rect()));
