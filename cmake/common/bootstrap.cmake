@@ -64,6 +64,18 @@ list(GET _version_canonical 1 PLUGIN_VERSION_MINOR)
 list(GET _version_canonical 2 PLUGIN_VERSION_PATCH)
 unset(_version_canonical)
 
+# The version the plugin reports (and compares for updates). A release built
+# from a pre-release tag such as v0.2.0-beta.1 reports "0.2.0-beta.1"; the
+# tag must match buildspec.json's version (release.yml checks that too).
+set(PLUGIN_VERSION_FULL "${_version}")
+if(DEFINED ENV{BLUFOX_RELEASE_TAG} AND NOT "$ENV{BLUFOX_RELEASE_TAG}" STREQUAL "")
+  if("$ENV{BLUFOX_RELEASE_TAG}" MATCHES "^v${_version}(-[0-9A-Za-z.-]+)?$")
+    string(SUBSTRING "$ENV{BLUFOX_RELEASE_TAG}" 1 -1 PLUGIN_VERSION_FULL)
+  else()
+    message(FATAL_ERROR "Release tag $ENV{BLUFOX_RELEASE_TAG} does not match buildspec.json version ${_version}")
+  endif()
+endif()
+
 include(buildnumber)
 include(osconfig)
 

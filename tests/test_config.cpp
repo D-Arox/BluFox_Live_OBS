@@ -17,6 +17,11 @@ int main()
 	data.lastUpdateCheck = 1765700000;
 	data.lastSeenTag = QStringLiteral("v1.2.0");
 	data.dockChatOpen = false;
+	data.betaUpdates = 1;
+	data.mainWithGoLive = false;
+	data.dockDetailsOpen = true;
+	data.twitchNoteDismissed = QStringLiteral("1440p60/1080p60");
+	data.reopenObsAfterUpdate = false;
 
 	Destination yt;
 	yt.id = QStringLiteral("a1");
@@ -59,6 +64,11 @@ int main()
 		CHECK_EQ(back.lastUpdateCheck, qint64(1765700000));
 		CHECK(back.lastSeenTag == QStringLiteral("v1.2.0"));
 		CHECK(!back.dockChatOpen);
+		CHECK_EQ(back.betaUpdates, 1);
+		CHECK(!back.mainWithGoLive);
+		CHECK(back.dockDetailsOpen);
+		CHECK(back.twitchNoteDismissed == QStringLiteral("1440p60/1080p60"));
+		CHECK(!back.reopenObsAfterUpdate);
 		CHECK_EQ(back.destinations.size(), 3);
 		if (back.destinations.size() == 3) {
 			const Destination &a = back.destinations[0];
@@ -118,6 +128,10 @@ int main()
 				  out));
 		CHECK_EQ(out.destinations.size(), 1); // the entry without an id is dropped
 		CHECK(out.dockChatOpen);              // missing: the dock's chat is open
+		CHECK_EQ(out.betaUpdates, -1);        // missing: not chosen, follows the running version
+		CHECK(out.mainWithGoLive);            // missing: Go live starts OBS's own stream
+		CHECK(!out.dockDetailsOpen);
+		CHECK(out.reopenObsAfterUpdate);
 		if (!out.destinations.isEmpty()) {
 			const Destination &d = out.destinations[0];
 			CHECK(d.platform == Platform::Custom);

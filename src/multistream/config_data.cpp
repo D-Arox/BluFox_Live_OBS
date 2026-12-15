@@ -93,6 +93,11 @@ QByteArray serializeConfig(const ConfigData &data)
 	root["last_update_check"] = static_cast<double>(data.lastUpdateCheck);
 	root["last_seen_tag"] = data.lastSeenTag;
 	root["dock_chat_open"] = data.dockChatOpen;
+	root["beta_updates"] = data.betaUpdates;
+	root["main_with_go_live"] = data.mainWithGoLive;
+	root["dock_details_open"] = data.dockDetailsOpen;
+	root["twitch_note_dismissed"] = data.twitchNoteDismissed;
+	root["reopen_obs_after_update"] = data.reopenObsAfterUpdate;
 
 	QJsonArray list;
 	for (const Destination &d : data.destinations) {
@@ -137,6 +142,11 @@ bool parseConfig(const QByteArray &json, ConfigData &out)
 		root["last_update_check"].isDouble() ? static_cast<qint64>(root["last_update_check"].toDouble()) : 0;
 	data.lastSeenTag = root["last_seen_tag"].toString().left(64);
 	data.dockChatOpen = boolOr(root["dock_chat_open"], true);
+	data.betaUpdates = clampInt(root["beta_updates"], -1, -1, 1);
+	data.mainWithGoLive = boolOr(root["main_with_go_live"], true);
+	data.dockDetailsOpen = boolOr(root["dock_details_open"], false);
+	data.twitchNoteDismissed = root["twitch_note_dismissed"].toString().left(200);
+	data.reopenObsAfterUpdate = boolOr(root["reopen_obs_after_update"], true);
 
 	const QJsonArray list = root["destinations"].toArray();
 	for (qsizetype i = 0; i < list.size(); ++i) {

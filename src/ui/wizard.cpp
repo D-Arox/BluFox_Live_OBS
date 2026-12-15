@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "wizard.hpp"
 #include "i18n.hpp"
-#include "settings_dialog.hpp"
 
 #include "../core/quality.hpp"
 #include "../multistream/output_manager.hpp"
@@ -9,683 +8,1009 @@
 #include "../net/blufox_api.hpp"
 #include "../secrets/credential_store.hpp"
 
+#include <QApplication>
+#include <QButtonGroup>
+#include <QClipboard>
+#include <QDateTime>
+#include <QFontDatabase>
+#include <QGridLayout>
 #include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QShowEvent>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPointer>
-#include <QScrollArea>
-#include <QTimer>
-#include <QToolButton>
+#include <QUrl>
 
 namespace blufox {
 
 namespace {
 
-QLabel *heading(const QString &text, QWidget *parent)
+constexpr int kWidth = 560;
+
+QPointer<SetupWizard> g_open;
+
+QPixmap tickPixmap(bool on, const ThemeColors &c, qreal dpr)
 {
-	auto *l = new QLabel(text, parent);
-	QFont f = l->font();
-	f.setPointSizeF(f.pointSizeF() * 1.35);
-	f.setBold(true);
-	l->setFont(f);
-	l->setWordWrap(true);
-	return l;
+	QPixmap pm(QSize(24, 24) * dpr);
+	pm.setDevicePixelRatio(dpr);
+	pm.fill(Qt::transparent);
+	QPainter p(&pm);
+	p.setRenderHint(QPainter::Antialiasing);
+	if (on) {
+		p.setPen(Qt::NoPen);
+		p.setBrush(c.ember);
+		p.drawEllipse(QRectF(0, 0, 24, 24));
+		p.drawPixmap(QRectF(4.5, 4.5, 15, 15), lineIcon(QStringLiteral("check"), c.onEmber, 15, dpr), QRectF());
+	} else {
+		p.setPen(QPen(c.buttonBorder, 2));
+		p.setBrush(Qt::NoBrush);
+		p.drawEllipse(QRectF(1, 1, 22, 22));
+	}
+	return pm;
 }
 
-void clearLayout(QLayout *layout)
+struct PlanLoad {
+	QString id; // empty: OBS's own stream
+	QString name;
+	Platform platform = Platform::Custom;
+	VideoSettings video;
+	int audioKbps = 160;
+};
+
+// What Go live would send right now: OBS's stream (when it joins) and every
+// switched-on platform, at their effective settings.
+std::vector<PlanLoad> plannedLoads()
 {
-	while (QLayoutItem *child = layout->takeAt(0)) {
-		if (QWidget *w = child->widget())
-			w->deleteLater();
-		if (QLayout *l = child->layout())
-			clearLayout(l);
-		delete child;
+	std::vector<PlanLoad> out;
+	OutputManager &om = OutputManager::instance();
+	const MainStreamInfo main = om.mainStream();
+	const Config &cfg = Config::instance();
+	if (main.streamConfigured && cfg.mainWithGoLive) {
+		PlanLoad l;
+		l.name = main.platform == Platform::Custom ? T("Main.Name") : platformName(main.platform);
+		l.platform = main.platform;
+		l.video = main.configured;
+		l.audioKbps = main.audioKbps;
+		out.push_back(l);
 	}
+	for (const Destination &d : cfg.destinations) {
+		if (!d.enabled || !d.startWithObs)
+			continue;
+		PlanLoad l;
+		l.id = d.id;
+		l.name = d.displayName();
+		l.platform = d.platform;
+		l.video = om.previewDecision(d, main).effective;
+		l.audioKbps = d.audioKbps;
+		out.push_back(l);
+	}
+	return out;
+}
+
+QString quality(const VideoSettings &v)
+{
+	return QStringLiteral("%1p%2").arg(v.height).arg(v.fps);
+}
+
+QWidget *chip(const PlanLoad &l, const QString &q, QWidget *parent)
+{
+	auto *f = new QFrame(parent);
+	f->setObjectName(QStringLiteral("chip"));
+	auto *row = new QHBoxLayout(f);
+	row->setContentsMargins(6, 6, 12, 6);
+	row->setSpacing(8);
+	auto *logo = new QLabel(f);
+	logo->setPixmap(platformTile(l.platform, 24, f->devicePixelRatioF()));
+	row->addWidget(logo);
+	row->addWidget(makeLabel(l.name, "chipName", f));
+	row->addWidget(makeLabel(q, "chipQuality", f));
+	f->setAccessibleName(l.name + QStringLiteral(", ") + q);
+	return f;
 }
 
 } // namespace
 
-void SetupWizard::showWizard(QWidget *parent)
+void SetupWizard::showWizard(QWidget *parent, int step)
 {
-	static QPointer<SetupWizard> open;
-	if (open) {
-		open->raise();
-		open->activateWindow();
+	if (g_open) {
+		g_open->setStep(step);
+		g_open->raise();
+		g_open->activateWindow();
 		return;
 	}
-	auto *wizard = new SetupWizard(parent);
+	auto *wizard = new SetupWizard(parent, step, false);
 	wizard->setAttribute(Qt::WA_DeleteOnClose);
-	open = wizard;
+	g_open = wizard;
 	wizard->show();
 }
 
-SetupWizard::SetupWizard(QWidget *parent) : QDialog(parent)
+void SetupWizard::showConnect(QWidget *parent)
 {
-	setWindowTitle(T("Wizard.Title"));
-	setWindowIcon(logoIcon());
-	setMinimumSize(560, 520);
-	colors_ = themeColors(palette());
-
-	auto *layout = new QVBoxLayout(this);
-	auto *top = new QHBoxLayout();
-	auto *logo = new QLabel(this);
-	logo->setPixmap(logoIcon().pixmap(28, 28));
-	logo->setAccessibleName(QStringLiteral("BluFox Live"));
-	stepLabel_ = new QLabel(this);
-	makeMuted(stepLabel_, colors_);
-	top->addWidget(logo);
-	top->addWidget(stepLabel_, 1);
-	layout->addLayout(top);
-
-	pages_ = new QStackedWidget(this);
-	pages_->addWidget(buildConnectStep());
-	pages_->addWidget(buildPlatformsStep());
-	pages_->addWidget(buildQualityStep());
-	layout->addWidget(pages_, 1);
-
-	auto *nav = new QHBoxLayout();
-	back_ = new QPushButton(T("Wizard.Back"), this);
-	skip_ = new QPushButton(T("Wizard.Skip"), this);
-	next_ = new QPushButton(T("Wizard.Next"), this);
-	describe(back_, T("Wizard.Back"));
-	describe(skip_, T("Wizard.Skip"), T("Wizard.Skip.Tip"));
-	describe(next_, T("Wizard.Next"));
-	makePrimary(next_, colors_);
-	nav->addWidget(back_);
-	nav->addStretch(1);
-	nav->addWidget(skip_);
-	nav->addWidget(next_);
-	layout->addLayout(nav);
-
-	connect(back_, &QPushButton::clicked, this, [this] { goTo(step_ - 1); });
-	connect(skip_, &QPushButton::clicked, this, [this] { goTo(step_ + 1); });
-	connect(next_, &QPushButton::clicked, this, [this] {
-		if (step_ < 2) {
-			goTo(step_ + 1);
-			return;
-		}
-		Config &cfg = Config::instance();
-		if (!SettingsDialog::confirmTwitchRules(cfg.destinations, this))
-			return;
-		cfg.uploadKbps = static_cast<int>(uploadMbps_->value() * 1000.0);
-		cfg.wizardDone = true;
-		cfg.save();
-		OutputManager::instance().reloadConfig();
-		accept();
-	});
-	connect(this, &QDialog::rejected, this, [] {
-		// Closing the wizard counts as "seen": it is in Tools if needed again.
-		Config &cfg = Config::instance();
-		cfg.wizardDone = true;
-		cfg.save();
-	});
-
-	goTo(0);
-}
-
-QWidget *SetupWizard::buildConnectStep()
-{
-	auto *page = new QWidget(this);
-	auto *l = new QVBoxLayout(page);
-	l->addWidget(heading(T("Wizard.Connect.Title"), page));
-	auto *intro = new QLabel(T("Wizard.Connect.Text"), page);
-	intro->setWordWrap(true);
-	l->addWidget(intro);
-	auto *optional = new QLabel(T("Wizard.Connect.Optional"), page);
-	optional->setWordWrap(true);
-	makeMuted(optional, colors_);
-	l->addWidget(optional);
-
-	auto *scope = new QLabel(T("Wizard.Connect.Scope"), page);
-	scope->setWordWrap(true);
-	makeMuted(scope, colors_);
-	l->addWidget(scope);
-
-	connectState_ = new QLabel(page);
-	connectState_->setWordWrap(true);
-	l->addWidget(connectState_);
-
-	connect_ = new QPushButton(T("Wizard.Connect.Button"), page);
-	describe(connect_, T("Wizard.Connect.Button"), T("Wizard.Connect.Button.Tip"));
-	makePrimary(connect_, colors_);
-	connect_->setDefault(false);
-	auto *row = new QHBoxLayout();
-	row->addWidget(connect_);
-	row->addStretch(1);
-	l->addLayout(row);
-
-	devicePanel_ = new DeviceCodePanel(page);
-	devicePanel_->applyTheme(colors_);
-	devicePanel_->hide();
-	l->addWidget(devicePanel_);
-	l->addStretch(1);
-
-	connect(connect_, &QPushButton::clicked, this, [this] {
-		connect_->hide();
-		devicePanel_->show();
-		devicePanel_->begin();
-	});
-	connect(devicePanel_, &DeviceCodePanel::finished, this, [this](bool ok) {
-		devicePanel_->hide();
-		refreshConnect();
-		if (ok)
-			goTo(1);
-	});
-	connect(&BluFoxApi::instance(), &BluFoxApi::signedInChanged, this, [this] { goTo(step_); });
-	return page;
-}
-
-QWidget *SetupWizard::buildPlatformsStep()
-{
-	auto *page = new QWidget(this);
-	auto *l = new QVBoxLayout(page);
-	l->addWidget(heading(T("Wizard.Platforms.Title"), page));
-	auto *intro = new QLabel(T("Wizard.Platforms.Text"), page);
-	intro->setWordWrap(true);
-	l->addWidget(intro);
-
-	platformStack_ = new QStackedWidget(page);
-	picker_ = new PlatformPicker(platformStack_);
-	form_ = new DestinationForm(platformStack_);
-	platformStack_->addWidget(picker_);
-	platformStack_->addWidget(form_);
-	l->addWidget(platformStack_);
-
-	auto *addedLabel = new QLabel(T("Wizard.Platforms.Added"), page);
-	l->addWidget(addedLabel);
-	// One row per platform with its own remove (×) button. OBS's own stream
-	// has no ×: it is set in OBS's Settings -> Stream.
-	auto *scroll = new QScrollArea(page);
-	scroll->setWidgetResizable(true);
-	scroll->setFrameShape(QFrame::StyledPanel);
-	scroll->setMaximumHeight(150);
-	added_ = new QWidget(scroll);
-	added_->setAccessibleName(T("Wizard.Platforms.Added"));
-	addedRows_ = new QVBoxLayout(added_);
-	addedRows_->setContentsMargins(6, 4, 6, 4);
-	addedRows_->setSpacing(2);
-	scroll->setWidget(added_);
-	l->addWidget(scroll);
-
-	connect(picker_, &PlatformPicker::picked, this, [this](Platform p) {
-		Destination d;
-		d.id = Config::newId();
-		d.platform = p;
-		d.server = QString::fromUtf8(platformInfo(p).defaultServer);
-		const MainStreamInfo main = OutputManager::instance().mainStream();
-		d.height = main.configured.height;
-		d.bitrateKbps = defaultBitrateFor(p, d.height);
-		d.audioKbps = main.audioKbps;
-		d.audioTrack = main.audioTrack;
-		form_->setDestination(d, true);
-		platformStack_->setCurrentWidget(form_);
-		form_->focusFirstField();
-	});
-	connect(form_, &DestinationForm::accepted, this, &SetupWizard::addFromForm);
-	connect(form_, &DestinationForm::cancelled, this, [this] { platformStack_->setCurrentWidget(picker_); });
-	return page;
-}
-
-void SetupWizard::addFromForm()
-{
-	Destination d = form_->destination();
-	std::string key = form_->takeKey();
-	Config &cfg = Config::instance();
-	cfg.setKey(d.id, key, this, [this](bool stored) {
-		if (!stored)
-			QMessageBox::warning(this, T("Wizard.Title"), T("Settings.SessionOnly"));
-	});
-	secrets::wipe(key);
-	cfg.destinations.push_back(d);
-	cfg.save();
-	platformStack_->setCurrentWidget(picker_);
-	refreshPlatformList();
-}
-
-QWidget *SetupWizard::buildQualityStep()
-{
-	auto *page = new QWidget(this);
-	auto *l = new QVBoxLayout(page);
-	l->addWidget(heading(T("Wizard.Quality.Title"), page));
-	auto *intro = new QLabel(T("Wizard.Quality.Text"), page);
-	intro->setWordWrap(true);
-	l->addWidget(intro);
-
-	auto *uploadRow = new QHBoxLayout();
-	auto *uploadLabel = new QLabel(T("Wizard.Quality.Upload"), page);
-	uploadMbps_ = new QDoubleSpinBox(page);
-	uploadMbps_->setRange(0.0, 10000.0);
-	uploadMbps_->setDecimals(1);
-	uploadMbps_->setSingleStep(1.0);
-	uploadMbps_->setSuffix(QStringLiteral(" Mbit/s"));
-	uploadMbps_->setSpecialValueText(T("Wizard.Quality.Unknown"));
-	uploadMbps_->setValue(Config::instance().uploadKbps / 1000.0);
-	uploadLabel->setBuddy(uploadMbps_);
-	describe(uploadMbps_, T("Wizard.Quality.Upload"), T("Wizard.Quality.Upload.Tip"));
-	uploadRow->addWidget(uploadLabel);
-	uploadRow->addWidget(uploadMbps_);
-	uploadRow->addStretch(1);
-	l->addLayout(uploadRow);
-	auto *howTo = new QLabel(T("Wizard.Quality.HowToMeasure"), page);
-	howTo->setWordWrap(true);
-	makeMuted(howTo, colors_);
-	l->addWidget(howTo);
-
-	// The upload test: a short test stream to the user's own Twitch ingest in
-	// Twitch's bandwidth test mode. Only when the user clicks; no third-party
-	// speed test service, nothing to BluFox.
-	auto *testRow = new QHBoxLayout();
-	speedTest_ = new QPushButton(T("SpeedTest.Button"), page);
-	describe(speedTest_, T("SpeedTest.Button"), T("SpeedTest.Button.Tip"));
-	speedTestCancel_ = new QPushButton(T("SpeedTest.Cancel"), page);
-	describe(speedTestCancel_, T("SpeedTest.Cancel"));
-	speedTestCancel_->hide();
-	testRow->addWidget(speedTest_);
-	testRow->addWidget(speedTestCancel_);
-	testRow->addStretch(1);
-	l->addLayout(testRow);
-	speedTestInfo_ = new QLabel(page);
-	speedTestInfo_->setWordWrap(true);
-	speedTestInfo_->setTextFormat(Qt::PlainText);
-	makeMuted(speedTestInfo_, colors_);
-	l->addWidget(speedTestInfo_);
-	speedTestResult_ = new QLabel(page);
-	speedTestResult_->setWordWrap(true);
-	speedTestResult_->setTextFormat(Qt::PlainText);
-	speedTestResult_->hide();
-	l->addWidget(speedTestResult_);
-
-	SpeedTest &test = SpeedTest::instance();
-	connect(speedTest_, &QPushButton::clicked, this, [this] {
-		speedTestResult_->hide();
-		SpeedTest::instance().start(speedTestTargetKbps(plannedTotalKbps_));
-		refreshSpeedTest();
-	});
-	connect(speedTestCancel_, &QPushButton::clicked, this, [] { SpeedTest::instance().cancel(); });
-	connect(&test, &SpeedTest::progress, this, [this](int secondsLeft) {
-		speedTestResult_->setText(T("SpeedTest.Running").arg(secondsLeft));
-		speedTestResult_->setAccessibleName(speedTestResult_->text());
-		speedTestResult_->show();
-	});
-	connect(&test, &SpeedTest::finished, this, [this](SpeedResult r) {
-		const QString mbps = QString::number(r.suggestedUploadKbps / 1000.0, 'f', 1);
-		speedTestResult_->setText(r.verdict == SpeedVerdict::Limited ? T("SpeedTest.Result.Limited").arg(mbps)
-									     : T("SpeedTest.Result.AtLeast").arg(mbps));
-		speedTestResult_->setAccessibleName(speedTestResult_->text());
-		speedTestResult_->show();
-		// Filled in for the check below; the user can still change it.
-		uploadMbps_->setValue(r.suggestedUploadKbps / 1000.0);
-		refreshSpeedTest();
-	});
-	connect(&test, &SpeedTest::failed, this, [this](const QString &textKey) {
-		speedTestResult_->setText(T(textKey));
-		speedTestResult_->setAccessibleName(speedTestResult_->text());
-		speedTestResult_->show();
-		refreshSpeedTest();
-	});
-	// Closing the wizard ends a running test.
-	connect(this, &QDialog::finished, this, [] { SpeedTest::instance().cancel(); });
-
-	qualityRowsHost_ = new QWidget(page);
-	qualityRows_ = new QVBoxLayout(qualityRowsHost_);
-	qualityRows_->setContentsMargins(0, 6, 0, 0);
-	l->addWidget(qualityRowsHost_);
-
-	total_ = new QLabel(page);
-	QFont tf = total_->font();
-	tf.setBold(true);
-	total_->setFont(tf);
-	l->addWidget(total_);
-
-	auto *verdictRow = new QHBoxLayout();
-	verdictDot_ = new StatusDot(page);
-	verdict_ = new QLabel(page);
-	verdict_->setWordWrap(true);
-	verdictAction_ = new QPushButton(page);
-	verdictRow->addWidget(verdictDot_);
-	verdictRow->addWidget(verdict_, 1);
-	verdictRow->addWidget(verdictAction_);
-	l->addLayout(verdictRow);
-
-	suggestionsHost_ = new QWidget(page);
-	suggestions_ = new QVBoxLayout(suggestionsHost_);
-	suggestions_->setContentsMargins(0, 6, 0, 0);
-	l->addWidget(suggestionsHost_);
-	l->addStretch(1);
-
-	connect(uploadMbps_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this] { refreshQuality(); });
-	return page;
-}
-
-void SetupWizard::goTo(int step)
-{
-	step_ = qBound(0, step, 2);
-	pages_->setCurrentIndex(step_);
-	const char *names[] = {"Wizard.Step.Connect", "Wizard.Step.Platforms", "Wizard.Step.Quality"};
-	stepLabel_->setText(T("Wizard.Step").arg(step_ + 1).arg(3).arg(T(names[step_])));
-	setAccessibleDescription(stepLabel_->text());
-	back_->setVisible(step_ > 0);
-	skip_->setVisible(step_ == 0 && !BluFoxApi::instance().isSignedIn());
-	next_->setText(step_ == 2 ? T("Wizard.Finish") : T("Wizard.Next"));
-	// One ember button per screen: on step 1 that is "Connect BluFox".
-	if (step_ == 0 && !BluFoxApi::instance().isSignedIn())
-		makePlain(next_);
-	else
-		makePrimary(next_, colors_);
-	describe(next_, next_->text());
-	if (step_ == 0)
-		refreshConnect();
-	if (step_ == 1) {
-		platformStack_->setCurrentWidget(picker_);
-		refreshPlatformList();
-	}
-	if (step_ == 2)
-		refreshQuality();
-	pages_->currentWidget()->setFocus();
-	if (step_ == 2)
-		uploadMbps_->setFocus();
-}
-
-void SetupWizard::refreshConnect()
-{
-	const bool signedIn = BluFoxApi::instance().isSignedIn();
-	connectState_->setText(signedIn ? T("Wizard.Connect.Done") : QString());
-	connectState_->setVisible(signedIn);
-	connect_->setVisible(!signedIn && devicePanel_->isHidden());
-	skip_->setVisible(step_ == 0 && !signedIn);
-}
-
-void SetupWizard::removeDestination(const QString &id)
-{
-	Config &cfg = Config::instance();
-	const Destination *d = cfg.find(id);
-	if (!d || !confirmRemove(d->displayName(), this))
+	if (g_open) {
+		g_open->setStep(Connect);
+		g_open->raise();
+		g_open->activateWindow();
 		return;
-	OutputManager::instance().stop(id);
-	for (int i = 0; i < cfg.destinations.size(); ++i) {
-		if (cfg.destinations[i].id == id) {
-			cfg.destinations.removeAt(i);
+	}
+	auto *wizard = new SetupWizard(parent, Connect, true);
+	wizard->setAttribute(Qt::WA_DeleteOnClose);
+	g_open = wizard;
+	wizard->show();
+}
+
+QWidget *SetupWizard::page(QVBoxLayout **layout)
+{
+	auto *w = new QWidget(pages_);
+	auto *l = new QVBoxLayout(w);
+	l->setContentsMargins(28, 24, 28, 28);
+	l->setSpacing(16);
+	*layout = l;
+	pages_->addWidget(w);
+	return w;
+}
+
+SetupWizard::SetupWizard(QWidget *parent, int step, bool connectOnly) : QDialog(parent), connectOnly_(connectOnly)
+{
+	setObjectName(QStringLiteral("blufoxWizard"));
+	setWindowTitle(connectOnly ? T("SignIn.Title") : T("Wizard.Title"));
+	setWindowIcon(logoIcon());
+	setFixedWidth(kWidth);
+	colors_ = themeColors(parent ? parent->palette() : QApplication::palette());
+
+	auto *outer = new QVBoxLayout(this);
+	outer->setContentsMargins(0, 0, 0, 0);
+	outer->setSpacing(0);
+	buildStepBar();
+	outer->addWidget(stepBar_);
+	pages_ = new QStackedWidget(this);
+	outer->addWidget(pages_);
+
+	QVBoxLayout *l = nullptr;
+	// 1a. Start
+	pageWidgets_[ConnectStart] = page(&l);
+	startFox_ = new QLabel(pageWidgets_[ConnectStart]);
+	startFox_->setFixedSize(64, 64);
+	l->addWidget(startFox_);
+	l->addWidget(makeLabel(T("Wizard.Connect.Title"), "h1", pageWidgets_[ConnectStart], true));
+	l->addWidget(makeLabel(T("Wizard.Connect.Text"), "p", pageWidgets_[ConnectStart], true));
+	l->addWidget(makeLabel(T("Wizard.Connect.Optional"), "note", pageWidgets_[ConnectStart], true));
+
+	// 1b. Code
+	pageWidgets_[ConnectCode] = page(&l);
+	l->addWidget(makeLabel(T("Wizard.Code.Title"), "h1", pageWidgets_[ConnectCode], true));
+	l->addWidget(makeLabel(T("Wizard.Code.Text"), "p", pageWidgets_[ConnectCode], true));
+	code_ = new QLabel(pageWidgets_[ConnectCode]);
+	code_->setObjectName(QStringLiteral("code"));
+	code_->setAlignment(Qt::AlignCenter);
+	code_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+	code_->setFocusPolicy(Qt::StrongFocus);
+	QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+	mono.setPixelSize(38);
+	mono.setBold(true);
+	mono.setLetterSpacing(QFont::PercentageSpacing, 118);
+	code_->setFont(mono);
+	l->addWidget(code_);
+	auto *codeButtons = new QHBoxLayout();
+	codeButtons->setSpacing(10);
+	openBrowser_ =
+		makeButton(T("Wizard.Code.Open"), "primary", 44, pageWidgets_[ConnectCode], QStringLiteral("ext"));
+	copyCode_ =
+		makeButton(T("Wizard.Code.Copy"), "secondary", 44, pageWidgets_[ConnectCode], QStringLiteral("copy"));
+	describe(openBrowser_, T("Wizard.Code.Open"), T("Wizard.Code.Open.Tip"));
+	codeButtons->addWidget(openBrowser_);
+	codeButtons->addWidget(copyCode_);
+	codeButtons->addStretch(1);
+	l->addLayout(codeButtons);
+	auto *waitRow = new QHBoxLayout();
+	waitRow->setSpacing(8);
+	waitSpinner_ = new Spinner(16, pageWidgets_[ConnectCode]);
+	waitRow->addWidget(waitSpinner_);
+	waitRow->addWidget(makeLabel(T("Wizard.Code.Waiting"), "body", pageWidgets_[ConnectCode]), 1);
+	l->addLayout(waitRow);
+	connect(openBrowser_, &QPushButton::clicked, this, [this] { openHttpsLink(openUri_); });
+	connect(copyCode_, &QPushButton::clicked, this, [this] { QApplication::clipboard()->setText(userCode_); });
+
+	// 1c. Connected
+	pageWidgets_[Connected] = page(&l);
+	auto *connectedRow = new QHBoxLayout();
+	connectedRow->setSpacing(14);
+	connectedMark_ = new BigMark(pageWidgets_[Connected]);
+	connectedRow->addWidget(connectedMark_);
+	auto *connectedText = new QVBoxLayout();
+	connectedText->setSpacing(4);
+	connectedText->addWidget(makeLabel(T("Wizard.Connected.Title"), "h1", pageWidgets_[Connected], true));
+	auto *who = new QHBoxLayout();
+	who->setSpacing(8);
+	connectedAvatar_ = new QLabel(pageWidgets_[Connected]);
+	connectedAvatar_->setFixedSize(22, 22);
+	connectedName_ = makeLabel(QString(), "p", pageWidgets_[Connected]);
+	who->addWidget(connectedAvatar_);
+	who->addWidget(connectedName_, 1);
+	connectedText->addLayout(who);
+	connectedRow->addLayout(connectedText, 1);
+	l->addLayout(connectedRow);
+	l->addWidget(makeLabel(T("Wizard.Connected.Wrong"), "note", pageWidgets_[Connected], true));
+
+	// 1d. Code ran out (or was declined, or BluFox can't be reached)
+	pageWidgets_[CodeFailed] = page(&l);
+	auto *failRow = new QHBoxLayout();
+	failRow->setSpacing(14);
+	failedMark_ = new BigMark(pageWidgets_[CodeFailed]);
+	failedTitle_ = makeLabel(QString(), "h1", pageWidgets_[CodeFailed], true);
+	failRow->addWidget(failedMark_);
+	failRow->addWidget(failedTitle_, 1);
+	l->addLayout(failRow);
+	failedText_ = makeLabel(QString(), "p", pageWidgets_[CodeFailed], true);
+	l->addWidget(failedText_);
+
+	// 2a. Pick platforms
+	pageWidgets_[Pick] = page(&l);
+	l->addWidget(makeLabel(T("Wizard.Pick.Title"), "h1", pageWidgets_[Pick], true));
+	l->addWidget(makeLabel(T("Wizard.Pick.Text"), "p", pageWidgets_[Pick], true));
+	auto *grid = new QGridLayout();
+	grid->setSpacing(12);
+	int i = 0;
+	for (Platform p : {Platform::Twitch, Platform::YouTube, Platform::Kick, Platform::Custom}) {
+		Tile t;
+		t.platform = p;
+		t.button = new QPushButton(pageWidgets_[Pick]);
+		t.button->setObjectName(QStringLiteral("platformTile"));
+		t.button->setCheckable(true);
+		t.button->setFocusPolicy(Qt::StrongFocus);
+		t.button->setCursor(Qt::PointingHandCursor);
+		t.button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+		t.button->setMinimumHeight(76);
+		auto *row = new QHBoxLayout(t.button);
+		row->setContentsMargins(16, 12, 16, 12);
+		row->setSpacing(14);
+		t.logo = new QLabel(t.button);
+		t.logo->setFixedSize(40, 40);
+		t.logo->setAttribute(Qt::WA_TransparentForMouseEvents);
+		auto *names = new QVBoxLayout();
+		names->setSpacing(3);
+		auto *name = makeLabel(platformName(p), "tileName", t.button);
+		name->setAttribute(Qt::WA_TransparentForMouseEvents);
+		t.sub = makeLabel(QString(), "tileSub", t.button);
+		t.sub->setAttribute(Qt::WA_TransparentForMouseEvents);
+		names->addWidget(name);
+		names->addWidget(t.sub);
+		t.tick = new QLabel(t.button);
+		t.tick->setFixedSize(24, 24);
+		t.tick->setAttribute(Qt::WA_TransparentForMouseEvents);
+		row->addWidget(t.logo);
+		row->addLayout(names, 1);
+		row->addWidget(t.tick);
+		connect(t.button, &QPushButton::toggled, this, [this] { refreshTiles(); });
+		grid->addWidget(t.button, i / 2, i % 2);
+		tiles_.push_back(t);
+		++i;
+	}
+	l->addLayout(grid);
+
+	// 2b-2f. One platform's key
+	pageWidgets_[Key] = page(&l);
+	form_ = new PlatformForm(PlatformForm::Mode::Setup, pageWidgets_[Key]);
+	l->addWidget(form_);
+	connect(form_, &PlatformForm::canContinueChanged, this, [this](bool ok) {
+		if (page_ == Key)
+			nextBtn_->setEnabled(ok);
+	});
+	connect(form_, &PlatformForm::submitted, this, [this] { nextBtn_->click(); });
+
+	// 3a. Checking
+	pageWidgets_[Checking] = page(&l);
+	l->addWidget(makeLabel(T("Wizard.Check.Title"), "h1", pageWidgets_[Checking], true));
+	checkText_ = makeLabel(T("Wizard.Check.Text").arg(kSpeedTestSeconds), "p", pageWidgets_[Checking], true);
+	l->addWidget(checkText_);
+	checkBar_ = new QProgressBar(pageWidgets_[Checking]);
+	checkBar_->setObjectName(QStringLiteral("meter"));
+	checkBar_->setProperty("tone", QStringLiteral("ember"));
+	checkBar_->setTextVisible(false);
+	checkBar_->setRange(0, 1000);
+	checkBar_->setAccessibleName(T("Wizard.Check.Title"));
+	l->addWidget(checkBar_);
+	checkTicker_.setInterval(33);
+	connect(&checkTicker_, &QTimer::timeout, this, [this] {
+		const qint64 ms = QDateTime::currentMSecsSinceEpoch() - checkStartMs_;
+		checkBar_->setValue(int(qMin<qint64>(980, ms * 1000 / (kSpeedTestSeconds * 1000 + 1500))));
+	});
+
+	// 3b-3e. Result
+	pageWidgets_[Result] = page(&l);
+	resultLayout_ = l;
+
+	// Footer: Back or Skip on the left, one ember button on the right.
+	footer_ = new QFrame(this);
+	footer_->setObjectName(QStringLiteral("footer"));
+	footerRow_ = new QHBoxLayout(footer_);
+	footerRow_->setContentsMargins(20, 14, 20, 14);
+	footerRow_->setSpacing(8);
+	backBtn_ = makeButton(T("Wizard.Back"), "quiet", 40, footer_);
+	skipBtn_ = makeButton(T("Wizard.Skip"), "quiet", 40, footer_);
+	skipRightBtn_ = makeButton(T("Wizard.Skip"), "quiet", 40, footer_);
+	nextBtn_ = makeButton(T("Wizard.Next"), "primary", 40, footer_);
+	describe(skipBtn_, T("Wizard.Skip"), T("Wizard.Skip.Tip"));
+	describe(skipRightBtn_, T("Wizard.Skip"), T("Wizard.Skip.Tip"));
+	footerRow_->addWidget(backBtn_);
+	footerRow_->addWidget(skipBtn_);
+	footerRow_->addStretch(1);
+	footerRow_->addWidget(skipRightBtn_);
+	footerRow_->addWidget(nextBtn_);
+	outer->addWidget(footer_);
+	// Enter does the main thing; on a focused Back or Skip, Enter presses that.
+	for (QPushButton *b : {backBtn_, skipBtn_, skipRightBtn_, nextBtn_})
+		b->setAutoDefault(true);
+	nextBtn_->setDefault(true);
+
+	connect(backBtn_, &QPushButton::clicked, this, [this] {
+		switch (page_) {
+		case ConnectCode:
+			BluFoxApi::instance().cancelDeviceLogin();
+			showPage(ConnectStart);
+			break;
+		case Pick:
+			setStep(Connect);
+			break;
+		case Key:
+			if (queueIndex_ > 0) {
+				--queueIndex_;
+				showKeyPage();
+			} else {
+				showPage(Pick);
+			}
+			break;
+		case Checking:
+		case Result:
+			SpeedTest::instance().cancel();
+			setStep(Platforms);
+			break;
+		default:
 			break;
 		}
-	}
-	cfg.removeKey(id);
-	cfg.save();
-	OutputManager::instance().reloadConfig();
-	// The × that was clicked is deleted with its row: rebuild on the next turn.
-	QTimer::singleShot(0, this, [this] {
-		refreshPlatformList();
-		if (pages_->currentIndex() == 1)
-			added_->setFocus();
 	});
-}
-
-void SetupWizard::refreshPlatformList()
-{
-	clearLayout(addedRows_);
-	auto addRow = [this](Platform p, const QString &name, const QString &note) {
-		auto *row = new QWidget(added_);
-		auto *h = new QHBoxLayout(row);
-		h->setContentsMargins(0, 0, 0, 0);
-		auto *icon = new QLabel(row);
-		icon->setPixmap(platformIcon(p).pixmap(18, 18));
-		auto *text = new QVBoxLayout();
-		text->setSpacing(0);
-		auto *label = new QLabel(name, row);
-		label->setTextFormat(Qt::PlainText);
-		text->addWidget(label);
-		if (!note.isEmpty()) {
-			auto *n = new QLabel(note, row);
-			n->setWordWrap(true);
-			n->setTextFormat(Qt::PlainText);
-			makeMuted(n, colors_);
-			text->addWidget(n);
+	auto skip = [this] {
+		if (page_ == ConnectCode || page_ == ConnectStart || page_ == CodeFailed) {
+			BluFoxApi::instance().cancelDeviceLogin();
+			if (connectOnly_)
+				reject();
+			else
+				setStep(Platforms);
+		} else if (page_ == Checking) {
+			SpeedTest::instance().cancel();
+			showResult(false, SpeedResult(), QString(), SpeedTestBlock::None);
 		}
-		h->addWidget(icon);
-		h->addLayout(text, 1);
-		row->setAccessibleName(note.isEmpty() ? name : QStringLiteral("%1. %2").arg(name, note));
-		addedRows_->addWidget(row);
-		return h;
 	};
-
-	// OBS's own stream, only when OBS could actually start it.
-	const MainStreamInfo main = OutputManager::instance().mainStream();
-	if (main.streamConfigured) {
-		const QString name = main.platform == Platform::Custom
-					     ? T("Main.Name")
-					     : T("Wizard.Platforms.MainItem")
-						       .arg(QString::fromUtf8(platformInfo(main.platform).displayName));
-		QHBoxLayout *h = addRow(main.platform, name, T("Main.SetIn"));
-		auto *open = new QPushButton(T("Main.OpenSettings"), added_);
-		describe(open, T("Main.OpenSettings"), T("Main.OpenSettings.Tip"));
-		connect(open, &QPushButton::clicked, this, [this] {
-			openObsSettings();
-			refreshPlatformList();
-		});
-		h->addWidget(open);
-	}
-	for (const Destination &d : Config::instance().destinations) {
-		const MainStreamNeed need = mainStreamNeed(d.encoderMode, d.startWithObs, d.canvasUuid.isEmpty(),
-							   main.streamConfigured, main.active);
-		QHBoxLayout *h = addRow(d.platform, d.displayName(), mainNeedText(need));
-		if (need == MainStreamNeed::SharesEncoder) {
-			auto *own = new QPushButton(T("Need.UseOwn"), added_);
-			describe(own, T("Need.UseOwn"), T("Need.UseOwn.Tip"));
-			const QString id = d.id;
-			connect(own, &QPushButton::clicked, this, [this, id] {
-				if (Destination *dest = Config::instance().find(id)) {
-					dest->encoderMode = EncoderMode::Own;
-					Config::instance().save();
-					OutputManager::instance().reloadConfig();
-				}
-				QTimer::singleShot(0, this, &SetupWizard::refreshPlatformList);
-			});
-			h->addWidget(own);
+	connect(skipBtn_, &QPushButton::clicked, this, skip);
+	connect(skipRightBtn_, &QPushButton::clicked, this, skip);
+	connect(nextBtn_, &QPushButton::clicked, this, [this] {
+		switch (page_) {
+		case ConnectStart:
+		case CodeFailed:
+			startConnect();
+			break;
+		case Connected:
+			if (connectOnly_)
+				accept();
+			else
+				setStep(Platforms);
+			break;
+		case Pick:
+			pickNext();
+			break;
+		case Key:
+			saveKeyPage();
+			break;
+		case Result:
+			finish();
+			break;
+		default:
+			break;
 		}
-		auto *remove = new QToolButton(added_);
-		remove->setText(QStringLiteral("×"));
-		remove->setAutoRaise(true);
-		remove->setFocusPolicy(Qt::StrongFocus);
-		describe(remove, T("Remove.Name").arg(d.displayName()), T("Remove.Tip"));
-		remove->setAccessibleDescription(T("Remove.Tip"));
-		const QString id = d.id;
-		connect(remove, &QToolButton::clicked, this, [this, id] { removeDestination(id); });
-		h->addWidget(remove);
-	}
-	if (addedRows_->count() == 0) {
-		auto *none = new QLabel(T("Wizard.Platforms.None"), added_);
-		makeMuted(none, colors_);
-		addedRows_->addWidget(none);
-	}
-	addedRows_->addStretch(1);
+	});
+
+	BluFoxApi &api = BluFoxApi::instance();
+	connect(&api, &BluFoxApi::deviceCodeReady, this,
+		[this](const QString &userCode, const QString &, const QString &openUri, int) {
+			userCode_ = userCode;
+			openUri_ = openUri;
+			code_->setText(userCode);
+			code_->setAccessibleName(T("Wizard.Code.Name").arg(userCode));
+			openBrowser_->setEnabled(true);
+			copyCode_->setEnabled(true);
+		});
+	connect(&api, &BluFoxApi::deviceLoginFinished, this, [this](bool ok, const QString &errorKey) {
+		if (page_ != ConnectCode)
+			return;
+		if (ok) {
+			refreshConnected();
+			showPage(Connected);
+			return;
+		}
+		const bool expired = errorKey == QLatin1String("SignIn.Error.Expired");
+		failedMark_->set("info", colors_);
+		failedTitle_->setText(expired ? T("Wizard.Expired.Title") : T("Wizard.Failed.Title"));
+		failedText_->setText(expired ? T("Wizard.Expired.Text") : T(errorKey));
+		showPage(CodeFailed);
+	});
+	connect(&api, &BluFoxApi::summaryUpdated, this, &SetupWizard::refreshConnected);
+	connect(&api, &BluFoxApi::avatarUpdated, this, &SetupWizard::refreshConnected);
+
+	SpeedTest &test = SpeedTest::instance();
+	connect(&test, &SpeedTest::finished, this, [this](SpeedResult r) {
+		if (page_ == Checking)
+			showResult(true, r, QString(), SpeedTestBlock::None);
+	});
+	connect(&test, &SpeedTest::failed, this, [this](const QString &key) {
+		if (page_ == Checking && key != QLatin1String("SpeedTest.Cancelled"))
+			showResult(false, SpeedResult(), key, SpeedTestBlock::None);
+	});
+	// Closing setup ends a running test, and counts as "seen": it is in the
+	// dock's "…" menu and in Tools if needed again.
+	connect(this, &QDialog::finished, this, [] {
+		SpeedTest::instance().cancel();
+		BluFoxApi::instance().cancelDeviceLogin();
+		Config &cfg = Config::instance();
+		if (!cfg.wizardDone) {
+			cfg.wizardDone = true;
+			cfg.save();
+		}
+	});
+
+	applyTheme();
+	setStep(step);
 }
 
-void SetupWizard::refreshQuality()
+void SetupWizard::keyPressEvent(QKeyEvent *e)
 {
-	clearLayout(qualityRows_);
-	clearLayout(suggestions_);
-
-	OutputManager &om = OutputManager::instance();
-	const MainStreamInfo main = om.mainStream();
-	std::vector<OutputLoad> loads;
-	std::vector<QString> ids;
-
-	auto addRow = [this](Platform p, const QString &name, const QString &detail, int kbps) {
-		auto *row = new QHBoxLayout();
-		auto *icon = new QLabel(qualityRowsHost_);
-		icon->setPixmap(platformIcon(p).pixmap(18, 18));
-		auto *label = new QLabel(name, qualityRowsHost_);
-		auto *det = new QLabel(detail, qualityRowsHost_);
-		makeMuted(det, colors_);
-		auto *rate = new QLabel(QStringLiteral("%1 Mbit/s").arg(QString::number(kbps / 1000.0, 'f', 1)),
-					qualityRowsHost_);
-		label->setAccessibleName(QStringLiteral("%1, %2, %3").arg(name, detail, rate->text()));
-		row->addWidget(icon);
-		row->addWidget(label);
-		row->addWidget(det, 1);
-		row->addWidget(rate);
-		qualityRows_->addLayout(row);
-	};
-
-	const QString mainName = main.platform == Platform::Custom
-					 ? T("Main.Name")
-					 : QString::fromUtf8(platformInfo(main.platform).displayName);
-	// OBS's own stream counts only when OBS could start it.
-	if (main.streamConfigured) {
-		OutputLoad l;
-		l.name = mainName.toStdString();
-		l.platform = main.platform;
-		l.videoKbps = main.configured.bitrateKbps;
-		l.audioKbps = main.audioKbps;
-		l.height = main.configured.height;
-		l.isMain = true;
-		loads.push_back(l);
-		ids.push_back(QString());
-		addRow(main.platform, T("Dock.MainName").arg(mainName),
-		       QStringLiteral("%1p%2").arg(main.configured.height).arg(main.configured.fps),
-		       l.videoKbps + l.audioKbps);
-	}
-	for (const Destination &d : Config::instance().destinations) {
-		if (!d.enabled)
-			continue;
-		const EncoderDecision dec = om.previewDecision(d, main);
-		OutputLoad l;
-		l.name = d.displayName().toStdString();
-		l.platform = d.platform;
-		l.videoKbps = dec.effective.bitrateKbps;
-		l.audioKbps = d.audioKbps;
-		l.height = dec.effective.height;
-		loads.push_back(l);
-		ids.push_back(d.id);
-		const QString detail = QStringLiteral("%1p%2 · %3")
-					       .arg(dec.effective.height)
-					       .arg(dec.effective.fps)
-					       .arg(dec.choice == EncoderChoice::ShareMain ? T("Dock.SharedEncoder")
-											   : T("Dock.OwnEncoder"));
-		addRow(d.platform, d.displayName(), detail, l.videoKbps + l.audioKbps);
-
-		// Sharing suggestions
-		if (dec.choice == EncoderChoice::ShareMain) {
-			auto *s =
-				new QLabel(T("Wizard.Quality.Shares").arg(d.displayName(), mainName), suggestionsHost_);
-			s->setWordWrap(true);
-			suggestions_->addWidget(s);
-		} else if (main.streamConfigured &&
-			   (dec.reason == EncoderReason::SettingsDiffer || dec.reason == EncoderReason::UserChoseOwn)) {
-			Destination copy = d;
-			copy.encoderMode = EncoderMode::Auto;
-			copy.height = main.configured.height;
-			copy.bitrateKbps = main.configured.bitrateKbps;
-			MainEncoderInfo mi;
-			mi.available = true;
-			mi.video = main.configured;
-			if (decideEncoder(d.platform, EncoderMode::Auto, om.wantedSettings(copy), mi).choice ==
-			    EncoderChoice::ShareMain) {
-				auto *row = new QHBoxLayout();
-				auto *s = new QLabel(T("Wizard.Quality.CouldShare").arg(d.displayName(), mainName),
-						     suggestionsHost_);
-				s->setWordWrap(true);
-				auto *b = new QPushButton(T("Wizard.Quality.UseSame"), suggestionsHost_);
-				describe(b, T("Wizard.Quality.UseSame.Name").arg(d.displayName(), mainName));
-				const QString id = d.id;
-				const int h = main.configured.height;
-				const int kbps = main.configured.bitrateKbps;
-				connect(b, &QPushButton::clicked, this, [this, id, h, kbps] {
-					if (Destination *dest = Config::instance().find(id)) {
-						dest->encoderMode = EncoderMode::Auto;
-						dest->height = h;
-						dest->bitrateKbps = kbps;
-						Config::instance().save();
-					}
-					QTimer::singleShot(0, this, &SetupWizard::refreshQuality);
-				});
-				row->addWidget(s, 1);
-				row->addWidget(b);
-				suggestions_->addLayout(row);
-			}
-		}
-	}
-
-	const int uploadKbps = static_cast<int>(uploadMbps_->value() * 1000.0);
-	const UploadAssessment a = assessUpload(loads, uploadKbps);
-	plannedTotalKbps_ = a.totalKbps;
-	refreshSpeedTest();
-	total_->setText(T("Wizard.Quality.Total").arg(QString::number(a.totalKbps / 1000.0, 'f', 1)));
-
-	const QString load = extraEncoderLoadText(Config::instance().destinations);
-	if (!load.isEmpty() && load != T("Load.AllShared")) {
-		auto *l = new QLabel(load, suggestionsHost_);
-		l->setWordWrap(true);
-		suggestions_->addWidget(l);
-	}
-
-	verdictAction_->hide();
-	switch (a.verdict) {
-	case UploadVerdict::Unknown:
-		verdictDot_->setColor(colors_.idle);
-		verdict_->setText(T("Wizard.Quality.Verdict.Unknown"));
-		break;
-	case UploadVerdict::Ok:
-		verdictDot_->setColor(colors_.ok);
-		verdict_->setText(T("Wizard.Quality.Verdict.Ok"));
-		break;
-	case UploadVerdict::Tight:
-		verdictDot_->setColor(colors_.warn);
-		verdict_->setText(T("Wizard.Quality.Verdict.Tight"));
-		break;
-	case UploadVerdict::TooLow:
-		verdictDot_->setColor(colors_.bad);
-		verdict_->setText(T("Wizard.Quality.Verdict.TooLow")
-					  .arg(QString::number(a.totalKbps / 1000.0, 'f', 1),
-					       QString::number(uploadKbps / 1000.0, 'f', 1)));
-		break;
-	}
-	if (a.verdict != UploadVerdict::Ok && a.verdict != UploadVerdict::Unknown && a.suggestLowerIndex >= 0) {
-		const QString id = ids[static_cast<size_t>(a.suggestLowerIndex)];
-		const QString name = QString::fromStdString(loads[static_cast<size_t>(a.suggestLowerIndex)].name);
-		const int h = a.suggestHeight;
-		const int kbps = a.suggestBitrateKbps;
-		verdictAction_->setText(T("Banner.UploadLow.Action").arg(name).arg(h));
-		describe(verdictAction_, verdictAction_->text());
-		verdictAction_->disconnect();
-		connect(verdictAction_, &QPushButton::clicked, this, [this, id, h, kbps] {
-			if (Destination *dest = Config::instance().find(id)) {
-				dest->height = h;
-				dest->bitrateKbps = kbps;
-				dest->encoderMode = EncoderMode::Own;
-				Config::instance().save();
-			}
-			QTimer::singleShot(0, this, &SetupWizard::refreshQuality);
-		});
-		verdictAction_->show();
-	}
-	verdict_->setAccessibleName(verdict_->text());
-}
-
-void SetupWizard::refreshSpeedTest()
-{
-	const bool running = SpeedTest::instance().running();
-	speedTestCancel_->setVisible(running);
-	speedTest_->setVisible(!running);
-	if (running) {
-		speedTestInfo_->setText(T("SpeedTest.Explain"));
+	// Enter does the main thing: the ember button (QDialog would otherwise
+	// press the focused button, which may be Back).
+	if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && nextBtn_->isVisible() &&
+	    nextBtn_->isEnabled() && !qobject_cast<QPushButton *>(focusWidget())) {
+		nextBtn_->click();
 		return;
 	}
-	QString why;
-	switch (SpeedTest::instance().check()) {
-	case SpeedTestBlock::None:
+	QDialog::keyPressEvent(e);
+}
+
+void SetupWizard::applyTheme()
+{
+	setStyleSheet(dialogStyleSheet(colors_, objectName()));
+	const qreal dpr = devicePixelRatioF();
+	startFox_->setPixmap(foxMark(64, dpr));
+	openBrowser_->setIcon(lineIconSet(QStringLiteral("ext"), colors_.onEmber));
+	copyCode_->setIcon(lineIconSet(QStringLiteral("copy"), colors_.text));
+	waitSpinner_->setColor(colors_.warn);
+	connectedMark_->set("ok", colors_);
+	form_->applyTheme(colors_);
+	for (Tile &t : tiles_)
+		t.logo->setPixmap(platformTile(t.platform, 40, dpr));
+	refreshTiles();
+}
+
+void SetupWizard::buildStepBar()
+{
+	stepBar_ = new QFrame(this);
+	auto *row = new QHBoxLayout(stepBar_);
+	row->setContentsMargins(28, 18, 28, 0);
+	row->setSpacing(10);
+	stepBar_->setAccessibleName(T("Wizard.Steps"));
+	for (int i = 0; i < 3; ++i) {
+		auto *col = new QVBoxLayout();
+		col->setSpacing(8);
+		stepBars_[i] = new QFrame(stepBar_);
+		stepBars_[i]->setObjectName(QStringLiteral("stepBar"));
+		stepLabels_[i] = new QLabel(stepBar_);
+		stepLabels_[i]->setObjectName(QStringLiteral("stepLabel"));
+		stepLabels_[i]->setTextFormat(Qt::RichText);
+		col->addWidget(stepBars_[i]);
+		col->addWidget(stepLabels_[i]);
+		row->addLayout(col, 1);
+	}
+}
+
+void SetupWizard::setStep(int step)
+{
+	step_ = qBound(0, step, 2);
+	const char *names[] = {"Wizard.Step.Connect", "Wizard.Step.Platforms", "Wizard.Step.Ready"};
+	for (int i = 0; i < 3; ++i) {
+		const char *state = i < step_ ? "done" : (i == step_ ? "now" : "todo");
+		stepBars_[i]->setProperty("state", QString::fromLatin1(state));
+		stepLabels_[i]->setProperty("state", QString::fromLatin1(state));
+		repolish(stepBars_[i]);
+		repolish(stepLabels_[i]);
+		QString text = QStringLiteral("%1. %2").arg(i + 1).arg(T(names[i]));
+		if (i == 0 && i == step_)
+			text = T("Wizard.Step.Optional").arg(text);
+		QString html = text.toHtmlEscaped();
+		if (i < step_) {
+			// A green tick before a finished step.
+			html = QStringLiteral("<span style=\"color:%1;\">&#10003;</span>&nbsp;%2")
+				       .arg(colors_.ok.name(), html);
+		}
+		stepLabels_[i]->setText(html);
+		stepLabels_[i]->setAccessibleName(
+			text + QStringLiteral(", ") +
+			(i < step_ ? T("Wizard.Step.Done")
+				   : (i == step_ ? T("Wizard.Step.Now") : T("Wizard.Step.Todo"))));
+	}
+	stepBar_->setVisible(!connectOnly_);
+	switch (step_) {
+	case Connect:
+		if (BluFoxApi::instance().isSignedIn()) {
+			refreshConnected();
+			showPage(Connected);
+		} else {
+			showPage(ConnectStart);
+		}
 		break;
-	case SpeedTestBlock::NoTwitch:
-		why = T("SpeedTest.Block.NoTwitch");
+	case Platforms:
+		refreshTiles();
+		showPage(Pick);
 		break;
-	case SpeedTestBlock::NotTwitchHost:
-		why = T("SpeedTest.Block.NotTwitchHost");
-		break;
-	case SpeedTestBlock::Live:
-		why = T("SpeedTest.Block.Live");
+	case Ready:
+		startCheck();
 		break;
 	}
-	speedTest_->setEnabled(why.isEmpty());
-	speedTestInfo_->setText(why.isEmpty() ? T("SpeedTest.Explain") : why);
-	speedTestInfo_->setAccessibleName(speedTestInfo_->text());
+}
+
+void SetupWizard::showPage(Page p)
+{
+	page_ = p;
+	pages_->setCurrentWidget(pageWidgets_[p]);
+	backBtn_->hide();
+	skipBtn_->hide();
+	skipRightBtn_->hide();
+	nextBtn_->show();
+	nextBtn_->setEnabled(true);
+	switch (p) {
+	case ConnectStart:
+		skipBtn_->setVisible(true);
+		nextBtn_->setText(T("Wizard.Connect.Button"));
+		break;
+	case ConnectCode:
+		backBtn_->show();
+		skipRightBtn_->show();
+		// Open browser is this screen's one ember button.
+		nextBtn_->hide();
+		break;
+	case Connected:
+		nextBtn_->setText(connectOnly_ ? T("Wizard.Done") : T("Wizard.Next"));
+		break;
+	case CodeFailed:
+		skipBtn_->show();
+		nextBtn_->setText(T("Wizard.NewCode"));
+		break;
+	case Pick:
+		backBtn_->setVisible(!connectOnly_);
+		nextBtn_->setText(T("Wizard.Next"));
+		break;
+	case Key:
+		backBtn_->show();
+		nextBtn_->setText(T("Wizard.Next"));
+		nextBtn_->setEnabled(form_->canContinue());
+		break;
+	case Checking:
+		skipRightBtn_->show();
+		nextBtn_->hide();
+		break;
+	case Result:
+		backBtn_->show();
+		nextBtn_->setText(T("Wizard.Finish"));
+		break;
+	}
+	describe(nextBtn_, nextBtn_->text());
+	if (p == ConnectCode && userCode_.isEmpty()) {
+		code_->setText(QStringLiteral("····-····"));
+		openBrowser_->setEnabled(false);
+		copyCode_->setEnabled(false);
+	}
+	// Short pages stay short.
+	pages_->currentWidget()->adjustSize();
+	pages_->setFixedHeight(pages_->currentWidget()->sizeHint().height());
+	adjustSize();
+	setAccessibleDescription(stepLabels_[step_]->accessibleName());
+	focusMain();
+}
+
+void SetupWizard::focusMain()
+{
+	if (page_ == ConnectCode)
+		openBrowser_->setFocus();
+	else if (page_ == Key)
+		form_->focusFirstField();
+	else if (nextBtn_->isVisible())
+		nextBtn_->setFocus();
+	else if (skipRightBtn_->isVisible())
+		skipRightBtn_->setFocus();
+}
+
+void SetupWizard::showEvent(QShowEvent *e)
+{
+	QDialog::showEvent(e);
+	// Focus the main thing once the window is really there.
+	QTimer::singleShot(0, this, &SetupWizard::focusMain);
+}
+
+void SetupWizard::startConnect()
+{
+	userCode_.clear();
+	openUri_.clear();
+	showPage(ConnectCode);
+	BluFoxApi::instance().startDeviceLogin();
+}
+
+void SetupWizard::refreshConnected()
+{
+	const BluFoxApi &api = BluFoxApi::instance();
+	const QString name = api.summary().displayName;
+	connectedName_->setText(name.isEmpty() ? T("Wizard.Connected.Unknown") : name);
+	connectedAvatar_->setPixmap(avatarPixmap(api.avatar(), name, 22, devicePixelRatioF()));
+	connectedAvatar_->setVisible(!name.isEmpty());
+}
+
+void SetupWizard::refreshTiles()
+{
+	const MainStreamInfo main = OutputManager::instance().mainStream();
+	const Config &cfg = Config::instance();
+	const qreal dpr = devicePixelRatioF();
+	for (Tile &t : tiles_) {
+		const bool isMain = t.platform == Platform::Twitch && main.streamConfigured &&
+				    main.platform == Platform::Twitch;
+		bool exists = false;
+		for (const Destination &d : cfg.destinations)
+			if (d.platform == t.platform)
+				exists = true;
+		QString sub;
+		if (isMain)
+			sub = T("Wizard.Pick.InObs");
+		else if (exists)
+			sub = T("Wizard.Pick.SetUp");
+		t.sub->setText(sub);
+		t.sub->setVisible(!sub.isEmpty());
+		if (!t.button->property("initialised").toBool()) {
+			const QSignalBlocker block(t.button);
+			bool on = isMain;
+			for (const Destination &d : cfg.destinations)
+				if (d.platform == t.platform && d.startWithObs && d.enabled)
+					on = true;
+			t.button->setChecked(on);
+			t.button->setProperty("initialised", true);
+		}
+		t.tick->setPixmap(tickPixmap(t.button->isChecked(), colors_, dpr));
+		t.button->setAccessibleName(sub.isEmpty() ? platformName(t.platform)
+							  : platformName(t.platform) + QStringLiteral(", ") + sub);
+	}
+}
+
+void SetupWizard::pickNext()
+{
+	const MainStreamInfo main = OutputManager::instance().mainStream();
+	Config &cfg = Config::instance();
+	queue_.clear();
+	for (const Tile &t : tiles_) {
+		const bool isMain = t.platform == Platform::Twitch && main.streamConfigured &&
+				    main.platform == Platform::Twitch;
+		if (isMain) {
+			// Twitch is OBS's own stream: nothing to type.
+			cfg.mainWithGoLive = t.button->isChecked();
+			continue;
+		}
+		if (t.button->isChecked()) {
+			queue_.push_back(t.platform);
+		} else {
+			// Set up before, now not picked: it stays set up but sits out of
+			// Go live (nothing is deleted here; Settings can remove it).
+			for (Destination &d : cfg.destinations)
+				if (d.platform == t.platform)
+					d.startWithObs = false;
+		}
+	}
+	cfg.save();
+	OutputManager::instance().reloadConfig();
+	queueIndex_ = 0;
+	if (queue_.empty())
+		setStep(Ready);
+	else
+		showKeyPage();
+}
+
+void SetupWizard::showKeyPage()
+{
+	const Platform p = queue_[queueIndex_];
+	const MainStreamInfo main = OutputManager::instance().mainStream();
+	const Destination *existing = nullptr;
+	for (const Destination &d : Config::instance().destinations)
+		if (d.platform == p) {
+			existing = &d;
+			break;
+		}
+	QString note;
+	if (p == Platform::Twitch)
+		note = T("Wizard.Key.TwitchExtra");
+	else if (p == Platform::Kick)
+		note = T("Wizard.Key.Kick");
+	(void)main;
+	if (existing) {
+		formId_ = existing->id;
+		formIsNew_ = false;
+		form_->setDestination(*existing, false, note);
+	} else {
+		const Destination d = newDestination(p);
+		formId_ = d.id;
+		formIsNew_ = true;
+		form_->setDestination(d, true, note);
+	}
+	form_->applyTheme(colors_);
+	showPage(Key);
+}
+
+void SetupWizard::saveKeyPage()
+{
+	if (!form_->validate()) {
+		nextBtn_->setEnabled(form_->canContinue());
+		return;
+	}
+	Destination d = form_->destination();
+	d.startWithObs = true;
+	d.enabled = true;
+	std::string key = form_->takeKey();
+	Config &cfg = Config::instance();
+	if (formIsNew_) {
+		cfg.destinations.push_back(d);
+	} else if (Destination *old = cfg.find(d.id)) {
+		*old = d;
+	}
+	if (!key.empty())
+		cfg.setKey(d.id, key, this, [this](bool stored) {
+			if (!stored)
+				QMessageBox::warning(this, T("Wizard.Title"), T("Settings.SessionOnly"));
+		});
+	secrets::wipe(key);
+	cfg.save();
+	OutputManager::instance().reloadConfig();
+	if (++queueIndex_ < queue_.size())
+		showKeyPage();
+	else
+		setStep(Ready);
+}
+
+void SetupWizard::startCheck()
+{
+	SpeedTest &test = SpeedTest::instance();
+	const SpeedTestBlock block = test.check();
+	if (block != SpeedTestBlock::None) {
+		showResult(false, SpeedResult(), QString(), block);
+		return;
+	}
+	int total = 0;
+	for (const PlanLoad &l : plannedLoads())
+		total += l.video.bitrateKbps + l.audioKbps;
+	checkBar_->setValue(0);
+	checkStartMs_ = QDateTime::currentMSecsSinceEpoch();
+	showPage(Checking);
+	// Twitch's bandwidth test mode: Twitch takes the video and shows it to no one.
+	if (!test.start(speedTestTargetKbps(total))) {
+		showResult(false, SpeedResult(), QString(), test.check());
+		return;
+	}
+	if (!reducedMotion())
+		checkTicker_.start();
+}
+
+void SetupWizard::showResult(bool measured, SpeedResult result, const QString &failKey, SpeedTestBlock block)
+{
+	checkTicker_.stop();
+	clearLayout(resultLayout_);
+	lowerChoice_ = nullptr;
+	lowerId_.clear();
+	QWidget *pg = pageWidgets_[Result];
+	Config &cfg = Config::instance();
+	if (measured && result.verdict != SpeedVerdict::Failed && result.suggestedUploadKbps > 0) {
+		cfg.uploadKbps = result.suggestedUploadKbps;
+		cfg.save();
+	}
+	const std::vector<PlanLoad> plan = plannedLoads();
+	std::vector<OutputLoad> loads;
+	int total = 0;
+	bool sameQuality = true;
+	for (const PlanLoad &l : plan) {
+		OutputLoad o;
+		o.name = l.name.toStdString();
+		o.platform = l.platform;
+		o.videoKbps = l.video.bitrateKbps;
+		o.audioKbps = l.audioKbps;
+		o.isMain = l.id.isEmpty();
+		o.height = l.video.height;
+		loads.push_back(o);
+		total += l.video.bitrateKbps + l.audioKbps;
+		if (l.video.height != plan.front().video.height || l.video.fps != plan.front().video.fps)
+			sameQuality = false;
+	}
+	const int n = static_cast<int>(plan.size());
+	const QString q = plan.empty() ? QString() : quality(plan.front().video);
+
+	auto addChips = [&](const QString &lowerId, int lowerHeight) {
+		auto *row = new QHBoxLayout();
+		row->setSpacing(8);
+		for (const PlanLoad &l : plan) {
+			VideoSettings v = l.video;
+			if (!lowerId.isEmpty() && l.id == lowerId)
+				v.height = lowerHeight;
+			row->addWidget(chip(l, quality(v), pg));
+		}
+		row->addStretch(1);
+		resultLayout_->addLayout(row);
+	};
+	auto addHead = [&](const char *kind, const QString &title) {
+		auto *mark = new BigMark(pg);
+		mark->set(kind, colors_);
+		resultLayout_->addWidget(mark);
+		resultLayout_->addWidget(makeLabel(title, "h1", pg, true));
+	};
+
+	if (!measured) {
+		// No measurement: say why in a sentence, and finish anyway.
+		QString why;
+		if (!failKey.isEmpty())
+			why = T(failKey);
+		else
+			switch (block) {
+			case SpeedTestBlock::NoTwitch:
+				why = T("Wizard.Result.NoTwitch");
+				break;
+			case SpeedTestBlock::NotTwitchHost:
+				why = T("Wizard.Result.NotTwitchHost");
+				break;
+			case SpeedTestBlock::Live:
+				why = T("Wizard.Result.Live");
+				break;
+			case SpeedTestBlock::None:
+				why = T("Wizard.Result.Skipped");
+				break;
+			}
+		addHead("info", failKey.isEmpty() ? T("Wizard.Result.Ready") : T("Wizard.Result.CheckFailed"));
+		resultLayout_->addWidget(makeLabel(why, "p", pg, true));
+		if (!plan.empty())
+			addChips(QString(), 0);
+		if (!failKey.isEmpty() || block == SpeedTestBlock::None) {
+			auto *again =
+				makeButton(T("Wizard.Result.TestAgain"), "quiet", 34, pg, QStringLiteral("refresh"));
+			setTone(again, "ember");
+			again->setIcon(lineIconSet(QStringLiteral("refresh"), colors_.emberText));
+			connect(again, &QPushButton::clicked, this, [this] { startCheck(); });
+			auto *row = new QHBoxLayout();
+			row->addWidget(again);
+			row->addStretch(1);
+			resultLayout_->addLayout(row);
+		}
+		showPage(Result);
+		return;
+	}
+
+	const UploadAssessment a = assessUpload(loads, cfg.uploadKbps);
+	const QString upload = QString::number(cfg.uploadKbps / 1000.0, 'f', 0);
+	if (a.verdict == UploadVerdict::Ok || a.verdict == UploadVerdict::Unknown) {
+		addHead("ok", n == 0 ? T("Wizard.Result.FitsNone").arg(upload)
+				     : (sameQuality ? T("Wizard.Result.Fits").arg(n).arg(q)
+						    : T("Wizard.Result.FitsAll").arg(n)));
+		// Want a switched-off platform too? Say whether it would fit.
+		for (const Destination &d : cfg.destinations) {
+			if (d.startWithObs || !d.enabled)
+				continue;
+			OutputLoad extra;
+			extra.videoKbps = d.bitrateKbps;
+			extra.audioKbps = d.audioKbps;
+			extra.height = d.height;
+			std::vector<OutputLoad> withIt = loads;
+			withIt.push_back(extra);
+			const UploadAssessment w = assessUpload(withIt, cfg.uploadKbps);
+			if (w.verdict == UploadVerdict::Ok) {
+				resultLayout_->addWidget(
+					makeLabel(T("Wizard.Result.AlsoFits").arg(d.displayName()), "p", pg, true));
+			} else {
+				extra.height = 720;
+				extra.videoKbps = recommendedBitrateKbps(d.platform, 720, 30);
+				withIt.back() = extra;
+				if (assessUpload(withIt, cfg.uploadKbps).verdict == UploadVerdict::Ok)
+					resultLayout_->addWidget(makeLabel(
+						T("Wizard.Result.FitsAt720").arg(d.displayName()), "p", pg, true));
+			}
+			break;
+		}
+		addChips(QString(), 0);
+	} else if (a.suggestLowerIndex >= 0) {
+		const PlanLoad &lower = plan[static_cast<size_t>(a.suggestLowerIndex)];
+		lowerId_ = lower.id;
+		lowerHeight_ = a.suggestHeight;
+		lowerKbps_ = a.suggestBitrateKbps;
+		addHead("warn", T("Wizard.Result.Some").arg(n - 1).arg(n).arg(q));
+		resultLayout_->addWidget(makeLabel(
+			T("Wizard.Result.Stutter").arg(lower.name, quality(lower.video).left(5)), "p", pg, true));
+		QStringList others;
+		for (const PlanLoad &l : plan)
+			if (l.id != lower.id)
+				others << l.name;
+		lowerChoice_ = new ChoiceCard(T("Wizard.Result.Lower").arg(lower.name).arg(a.suggestHeight),
+					      T("Wizard.Result.Lower.Sub").arg(others.join(QStringLiteral(", ")), q),
+					      pg);
+		auto *keep = new ChoiceCard(T("Wizard.Result.Keep").arg(q), T("Wizard.Result.Keep.Sub"), pg);
+		lowerChoice_->setColors(colors_);
+		keep->setColors(colors_);
+		auto *group = new QButtonGroup(pg);
+		group->addButton(lowerChoice_);
+		group->addButton(keep);
+		lowerChoice_->setChecked(true); // the safe one
+		resultLayout_->addWidget(lowerChoice_);
+		resultLayout_->addWidget(keep);
+	} else {
+		addHead("warn", T("Wizard.Result.TooSlow").arg(n));
+		resultLayout_->addWidget(
+			makeLabel(T("Wizard.Result.TooSlow.Text").arg(QString::number(total / 1000.0, 'f', 1), upload),
+				  "p", pg, true));
+		addChips(QString(), 0);
+	}
+
+	// The numbers, for people who want them.
+	auto *toggle = new Disclosure(T("Wizard.Result.Details"), pg);
+	toggle->setColors(colors_.text2, colors_.text3);
+	toggle->setSummary(T("Wizard.Result.Details.Summary"));
+	auto *body = new QFrame(pg);
+	body->setObjectName(QStringLiteral("advBody"));
+	auto *bl = new QVBoxLayout(body);
+	bl->setContentsMargins(16, 14, 16, 14);
+	bl->setSpacing(10);
+	auto detail = [&](const QString &k, const QString &v) {
+		auto *row = new QHBoxLayout();
+		row->addWidget(makeLabel(k, "detailKey", body));
+		row->addStretch(1);
+		row->addWidget(makeLabel(v, "detailValue", body));
+		bl->addLayout(row);
+	};
+	detail(T("Wizard.Result.Upload"), T("Common.Mbps").arg(upload));
+	detail(T("Wizard.Result.Needed").arg(n), T("Common.Mbps").arg(QString::number(total / 1000.0, 'f', 0)));
+	auto *bar = new QProgressBar(body);
+	bar->setObjectName(QStringLiteral("meter"));
+	bar->setTextVisible(false);
+	bar->setRange(0, 100);
+	bar->setValue(cfg.uploadKbps > 0 ? qBound(0, total * 100 / cfg.uploadKbps, 100) : 0);
+	bar->setAccessibleName(T("Wizard.Result.Needed").arg(n));
+	bl->addWidget(bar);
+	auto *again = makeButton(T("Wizard.Result.TestAgain"), "quiet", 34, body);
+	setTone(again, "ember");
+	again->setIcon(lineIconSet(QStringLiteral("refresh"), colors_.emberText));
+	connect(again, &QPushButton::clicked, this, [this] { startCheck(); });
+	auto *againRow = new QHBoxLayout();
+	againRow->addWidget(again);
+	againRow->addStretch(1);
+	bl->addLayout(againRow);
+	body->hide();
+	connect(toggle, &Disclosure::toggled, this, [this, body, toggle](bool open) {
+		body->setVisible(open);
+		toggle->setSummary(open ? QString() : T("Wizard.Result.Details.Summary"));
+		pages_->setFixedHeight(pages_->currentWidget()->sizeHint().height());
+		adjustSize();
+	});
+	resultLayout_->addWidget(toggle);
+	resultLayout_->addWidget(body);
+	showPage(Result);
+}
+
+void SetupWizard::finish()
+{
+	Config &cfg = Config::instance();
+	if (lowerChoice_ && lowerChoice_->isChecked() && !lowerId_.isEmpty()) {
+		// Only changes BluFox's own output for that platform, never OBS.
+		if (Destination *d = cfg.find(lowerId_)) {
+			d->height = lowerHeight_;
+			d->bitrateKbps = lowerKbps_;
+			d->encoderMode = EncoderMode::Own;
+		}
+	}
+	cfg.wizardDone = true;
+	cfg.save();
+	OutputManager::instance().reloadConfig();
+	accept();
 }
 
 } // namespace blufox

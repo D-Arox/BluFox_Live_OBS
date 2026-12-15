@@ -111,9 +111,14 @@ Errors from the action routes are shown in plain language: `409 not_live` → "W
 Stream keys, ingest servers, the list or settings of your outputs, video, audio, your PC's name or your OS user name.
 Stream keys go only to each platform's own ingest server, through OBS's RTMP output.
 
-## The update check (GitHub, not BluFox)
+## Updates (GitHub, not BluFox)
 
-Once a day, if enabled in Settings: `GET https://api.github.com/repos/D-Arox/BluFox_Live_OBS/releases/latest` with
-its own allowlist that contains only `api.github.com`. Only `tag_name` is read. If it is a valid version (`v1.2.3`)
-and newer than the running one, the dock links to `https://github.com/D-Arox/BluFox_Live_OBS/releases/tag/<tag>`,
-a URL built by the plugin (it never uses a URL from the response). Nothing is downloaded or run.
+Once a day, if enabled in Settings: `GET https://api.github.com/repos/D-Arox/BluFox_Live_OBS/releases?per_page=10`
+with its own allowlist that contains only `api.github.com`. Only `tag_name`, `prerelease` and `draft` are read. The
+newest valid version tag (`v1.2.3`, `v1.2.3-beta.1`) that is newer than the running version is offered; pre-releases
+only with *Beta versions* on. The release page link is built by the plugin from the tag.
+
+On Windows, *Update to vX.Y.Z* then reads `GET https://api.github.com/repos/D-Arox/BluFox_Live_OBS/releases/tags/<tag>`
+(asset names and the release notes), downloads `SHA256SUMS.txt` and `BluFox-Live-OBS-windows-x64-setup.exe` from
+`https://github.com/D-Arox/BluFox_Live_OBS/releases/download/<tag>/` (one redirect to `objects.githubusercontent.com`
+allowed), and runs the setup only if its SHA-256 matches. See SECURITY.md.

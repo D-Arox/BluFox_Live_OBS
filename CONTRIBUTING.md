@@ -37,7 +37,8 @@ cmake -S tests -B build_tests && cmake --build build_tests && ctest --test-dir b
   never send them anywhere but the platform's ingest (keys) or the BluFox API (token).
 - New network destinations need a strong reason, an allowlist entry, a test in `tests/test_allowlist.cpp` and an update
   to `SECURITY.md` and `docs/API.md`.
-- The plugin never downloads or runs code.
+- The plugin never downloads or runs code, with one exception: the Windows self-update (`src/net/updater.cpp`), which
+  only runs a setup from this repository's GitHub releases whose SHA-256 matches the published checksums.
 - Workflows: GitHub-hosted runners only (never self-hosted: this repository is public), `pull_request` (never
   `pull_request_target`), minimal `permissions`, third-party actions pinned to a full commit SHA.
 

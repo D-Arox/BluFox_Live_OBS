@@ -1,0 +1,58 @@
+name: Set up Inno Setup 6.7
+description: >-
+  Makes sure ISCC.exe is Inno Setup 6.7.4 (the installer script needs 6.7.0+
+  for WizardBackColor, hidebevels and WizardSetBackImage). If the runner has
+  another version, the pinned one is downloaded from jrsoftware.org's official
+  download and its SHA-256 is checked before it runs.
+outputs:
+  iscc:
+    description: Full path of ISCC.exe
+    value: ${{ steps.inno.outputs.iscc }}
+runs:
+  using: composite
+  steps:
+    - name: Inno Setup 6.7.4
+      id: inno
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $want = '6.7.4'
+        # The hash jrsoftware.org publishes for innosetup-6.7.4.exe (in its
+        # signed .issig file, files.jrsoftware.org/is/6/innosetup-6.7.4.exe.issig).
+        $sha256 = 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c'
+        $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+        $have = if (Test-Path $iscc) { (Get-Item $iscc).VersionInfo.ProductVersion } else { '' }
+        if ($have -and $have.StartsWith($want)) {
+          Write-Output "Runner has Inno Setup $have"
+        } else {
+          Write-Output "Runner has Inno Setup '$have'; installing $want"
+          $exe = Join-Path $env:RUNNER_TEMP "innosetup-$want.exe"
+          $urls = @(
+            "https://files.jrsoftware.org/is/6/innosetup-$want.exe",
+            # jrsoftware.org's download page links its GitHub releases too.
+            "https://github.com/jrsoftware/issrc/releases/download/is-$($want.Replace('.', '_'))/innosetup-$want.exe"
+          )
+          $ok = $false
+          foreach ($url in $urls) {
+            try {
+              Invoke-WebRequest -Uri $url -OutFile $exe -UseBasicParsing
+              $ok = $true
+              break
+            } catch {
+              Write-Output "::warning::Download from $url failed: $($_.Exception.Message)"
+            }
+          }
+          if (-not $ok) { throw "Could not download Inno Setup $want" }
+          $got = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($got -ne $sha256) { throw "innosetup-$want.exe has SHA-256 $got, expected $sha256" }
+          $sig = Get-AuthenticodeSignature -FilePath $exe
+          Write-Output "Signature: $($sig.Status) $($sig.SignerCertificate.Subject)"
+          $dir = Join-Path $env:RUNNER_TEMP "InnoSetup-$want"
+          $p = Start-Process -FilePath $exe -Wait -PassThru -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', "/DIR=$dir")
+          if ($p.ExitCode -ne 0) { throw "Inno Setup installer exited with $($p.ExitCode)" }
+          $iscc = Join-Path $dir 'ISCC.exe'
+          $have = (Get-Item $iscc).VersionInfo.ProductVersion
+          if (-not $have.StartsWith($want)) { throw "Installed ISCC is $have, expected $want" }
+        }
+        "iscc=$iscc" >> $env:GITHUB_OUTPUT

@@ -26,6 +26,10 @@ int main()
 	CHECK_EQ(formatDuration(6130), std::string("1:42:10"));
 	CHECK_EQ(formatDuration(725), std::string("12:05"));
 	CHECK_EQ(formatDuration(-5), std::string("0:00"));
+	CHECK_EQ(formatClock(2), std::string("0:00:02"));
+	CHECK_EQ(formatClock(6130), std::string("1:42:10"));
+	CHECK_EQ(formatClock(38530), std::string("10:42:10"));
+	CHECK_EQ(formatClock(-1), std::string("0:00:00"));
 
 	TEST_MAIN_END();
 }

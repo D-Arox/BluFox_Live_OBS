@@ -1,357 +1,688 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "settings_dialog.hpp"
 #include "i18n.hpp"
-#include "widgets.hpp"
 #include "wizard.hpp"
 
 #include "../core/quality.hpp"
 #include "../multistream/output_manager.hpp"
 #include "../net/blufox_api.hpp"
+#include "../net/ingest_probe.hpp"
+#include "../net/update_check.hpp"
+#include "../net/updater.hpp"
 #include "../secrets/credential_store.hpp"
 
-#include <QGroupBox>
+#include <QApplication>
+#include <QGridLayout>
 #include <QHBoxLayout>
-#include <QHeaderView>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPointer>
+#include <QScrollArea>
 #include <QTimer>
 #include <QToolButton>
-#include <QVBoxLayout>
-
-#include <memory>
 
 namespace blufox {
 
 namespace {
 
-QString encoderText(const EncoderDecision &d)
-{
-	if (d.choice == EncoderChoice::ShareMain)
-		return T("Settings.Encoder.Shared");
-	return T("Settings.Encoder.Own").arg(d.effective.bitrateKbps);
-}
+QPointer<SettingsDialog> g_settings;
 
-QTableWidgetItem *item(const QString &text, const QIcon &icon = QIcon())
+QString storeName()
 {
-	auto *it = new QTableWidgetItem(icon, text);
-	it->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled);
-	it->setToolTip(text);
-	return it;
+#if defined(_WIN32)
+	return T("Settings.Store.Windows");
+#elif defined(__APPLE__)
+	return T("Settings.Store.Mac");
+#else
+	return T("Settings.Store.Linux");
+#endif
 }
 
 } // namespace
 
+void SettingsDialog::showSettings(QWidget *parent, const QString &editId)
+{
+	if (!g_settings) {
+		auto *dialog = new SettingsDialog(parent);
+		dialog->setAttribute(Qt::WA_DeleteOnClose);
+		g_settings = dialog;
+	}
+	if (!editId.isEmpty())
+		g_settings->openEdit(editId);
+	g_settings->show();
+	g_settings->raise();
+	g_settings->activateWindow();
+}
+
+QFrame *SettingsDialog::group(const QString &title, QVBoxLayout *into, QWidget **headRight, QVBoxLayout **body)
+{
+	auto *wrap = new QVBoxLayout();
+	wrap->setSpacing(10);
+	auto *head = new QHBoxLayout();
+	head->setSpacing(10);
+	auto *t = makeLabel(title, "groupTitle", listPage_);
+	t->setAccessibleName(title);
+	head->addWidget(t);
+	head->addStretch(1);
+	if (headRight) {
+		*headRight = new QWidget(listPage_);
+		auto *hr = new QHBoxLayout(*headRight);
+		hr->setContentsMargins(0, 0, 0, 0);
+		head->addWidget(*headRight);
+	}
+	wrap->addLayout(head);
+	auto *frame = new QFrame(listPage_);
+	frame->setObjectName(QStringLiteral("groupBody"));
+	frame->setAccessibleName(title);
+	*body = new QVBoxLayout(frame);
+	(*body)->setContentsMargins(0, 0, 0, 0);
+	(*body)->setSpacing(0);
+	wrap->addWidget(frame);
+	into->addLayout(wrap);
+	return frame;
+}
+
 SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent)
 {
+	setObjectName(QStringLiteral("blufoxSettings"));
 	setWindowTitle(T("Settings.Title"));
 	setWindowIcon(logoIcon());
-	setMinimumSize(720, 480);
-	colors_ = themeColors(palette());
-	destinations_ = Config::instance().destinations;
+	setFixedWidth(640);
+	colors_ = themeColors(parent ? parent->palette() : QApplication::palette());
+	setStyleSheet(dialogStyleSheet(colors_, objectName()));
 
-	auto *layout = new QVBoxLayout(this);
+	auto *outer = new QVBoxLayout(this);
+	outer->setContentsMargins(0, 0, 0, 0);
+	outer->setSpacing(0);
+	stack_ = new QStackedWidget(this);
+	outer->addWidget(stack_, 1);
 
-	table_ = new QTableWidget(0, 6, this);
-	table_->setHorizontalHeaderLabels({T("Settings.Col.Platform"), T("Settings.Col.Server"),
-					   T("Settings.Col.Encoder"), T("Settings.Col.Key"),
-					   T("Settings.Col.StartsWithObs"), QString()});
-	table_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-	table_->verticalHeader()->hide();
-	table_->setSelectionBehavior(QAbstractItemView::SelectRows);
-	table_->setSelectionMode(QAbstractItemView::SingleSelection);
-	table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-	table_->setTabKeyNavigation(false);
-	describe(table_, T("Settings.Table"), T("Settings.Table.Tip"));
-	layout->addWidget(table_, 1);
+	// The page
+	auto *scroll = new QScrollArea(stack_);
+	scroll->setWidgetResizable(true);
+	scroll->setFrameShape(QFrame::NoFrame);
+	scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	listPage_ = new QWidget(scroll);
+	scroll->setWidget(listPage_);
+	auto *list = new QVBoxLayout(listPage_);
+	list->setContentsMargins(24, 22, 24, 24);
+	list->setSpacing(18);
+	QWidget *platformsRight = nullptr;
+	group(T("Settings.Platforms"), list, &platformsRight, &platformsBody_);
+	addButton_ = makeButton(T("Settings.Add"), "secondary", 34, platformsRight, QStringLiteral("plus"));
+	addButton_->setIcon(lineIconSet(QStringLiteral("plus"), colors_.text));
+	describe(addButton_, T("Settings.Add"), T("Settings.Add.Tip"));
+	platformsRight->layout()->addWidget(addButton_);
+	connect(addButton_, &QPushButton::clicked, this, [this] { stack_->setCurrentWidget(pickPage_); });
+	group(T("Settings.Account"), list, nullptr, &accountBody_);
+	group(T("Settings.Updates"), list, nullptr, &updatesBody_);
+	auto *keys = new QHBoxLayout();
+	keys->setSpacing(8);
+	lockIcon_ = new QLabel(listPage_);
+	lockIcon_->setPixmap(lineIcon(QStringLiteral("lock"), colors_.text3, 15, devicePixelRatioF()));
+	keysNote_ = makeLabel(T("Settings.KeysNote").arg(storeName()), "keysNote", listPage_, true);
+	keys->addWidget(lockIcon_, 0, Qt::AlignTop);
+	keys->addWidget(keysNote_, 1);
+	list->addLayout(keys);
+	if (!Config::instance().storeAvailable())
+		list->addWidget(makeLabel(T("Settings.NoStore"), "keysNote", listPage_, true));
+	list->addStretch(1);
+	stack_->addWidget(scroll);
 
-	auto *rowButtons = new QHBoxLayout();
-	auto *add = new QPushButton(T("Settings.Add"), this);
-	edit_ = new QPushButton(T("Settings.Edit"), this);
-	describe(add, T("Settings.Add"), T("Settings.Add.Tip"));
-	describe(edit_, T("Settings.Edit"), T("Settings.Edit.Tip"));
-	rowButtons->addWidget(add);
-	rowButtons->addWidget(edit_);
-	rowButtons->addStretch(1);
-	layout->addLayout(rowButtons);
-
-	load_ = new QLabel(this);
-	load_->setWordWrap(true);
-	layout->addWidget(load_);
-
-#if defined(_WIN32)
-	const QString store = T("Settings.Store.Windows");
-#elif defined(__APPLE__)
-	const QString store = T("Settings.Store.Mac");
-#else
-	const QString store = T("Settings.Store.Linux");
-#endif
-	auto *keysInfo = new QLabel(T("Settings.KeysInfo").arg(store), this);
-	keysInfo->setWordWrap(true);
-	makeMuted(keysInfo, colors_);
-	layout->addWidget(keysInfo);
-	if (!Config::instance().storeAvailable()) {
-		auto *noStore = new QLabel(T("Settings.NoStore"), this);
-		noStore->setWordWrap(true);
-		layout->addWidget(noStore);
+	// Add platform: which one?
+	pickPage_ = new QWidget(stack_);
+	auto *pick = new QVBoxLayout(pickPage_);
+	pick->setContentsMargins(24, 22, 24, 24);
+	pick->setSpacing(16);
+	auto *pickBack = makeButton(T("Settings.Platforms"), "quiet", 34, pickPage_, QStringLiteral("chevl"));
+	pickBack->setIcon(lineIconSet(QStringLiteral("chevl"), colors_.text2));
+	connect(pickBack, &QPushButton::clicked, this, &SettingsDialog::showList);
+	auto *pbRow = new QHBoxLayout();
+	pbRow->addWidget(pickBack);
+	pbRow->addStretch(1);
+	pick->addLayout(pbRow);
+	pick->addWidget(makeLabel(T("Settings.Pick.Title"), "h1", pickPage_, true));
+	auto *grid = new QGridLayout();
+	grid->setSpacing(12);
+	int i = 0;
+	for (Platform p : {Platform::Twitch, Platform::YouTube, Platform::Kick, Platform::Custom}) {
+		auto *b = new QPushButton(pickPage_);
+		b->setObjectName(QStringLiteral("platformTile"));
+		b->setFocusPolicy(Qt::StrongFocus);
+		b->setCursor(Qt::PointingHandCursor);
+		b->setMinimumHeight(76);
+		b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+		auto *row = new QHBoxLayout(b);
+		row->setContentsMargins(16, 12, 16, 12);
+		row->setSpacing(14);
+		auto *logo = new QLabel(b);
+		logo->setPixmap(platformTile(p, 40, devicePixelRatioF()));
+		logo->setAttribute(Qt::WA_TransparentForMouseEvents);
+		auto *name = makeLabel(platformName(p), "tileName", b);
+		name->setAttribute(Qt::WA_TransparentForMouseEvents);
+		row->addWidget(logo);
+		row->addWidget(name, 1);
+		b->setAccessibleName(T("Settings.Pick.Add").arg(platformName(p)));
+		connect(b, &QPushButton::clicked, this, [this, p] { openNew(p); });
+		grid->addWidget(b, i / 2, i % 2);
+		++i;
 	}
-	auto *twitch = new QLabel(T("Settings.TwitchRules"), this);
-	twitch->setWordWrap(true);
-	layout->addWidget(twitch);
+	pick->addLayout(grid);
+	pick->addStretch(1);
+	stack_->addWidget(pickPage_);
 
-	auto *accountBox = new QGroupBox(T("Settings.Account"), this);
-	auto *accountLayout = new QHBoxLayout(accountBox);
-	accountStatus_ = new QLabel(accountBox);
-	accountStatus_->setWordWrap(true);
-	account_ = new QPushButton(accountBox);
-	accountLayout->addWidget(accountStatus_, 1);
-	accountLayout->addWidget(account_);
-	layout->addWidget(accountBox);
+	// A platform's own page
+	editPage_ = new QWidget(stack_);
+	auto *edit = new QVBoxLayout(editPage_);
+	edit->setContentsMargins(24, 22, 24, 24);
+	edit->setSpacing(18);
+	backToList_ = makeButton(T("Settings.Platforms"), "quiet", 34, editPage_);
+	backToList_->setIcon(lineIconSet(QStringLiteral("chevl"), colors_.text2));
+	connect(backToList_, &QPushButton::clicked, this, &SettingsDialog::showList);
+	auto *backRow = new QHBoxLayout();
+	backRow->addWidget(backToList_);
+	backRow->addStretch(1);
+	edit->addLayout(backRow);
+	form_ = new PlatformForm(PlatformForm::Mode::Edit, editPage_);
+	form_->applyTheme(colors_);
+	edit->addWidget(form_);
+	edit->addStretch(1);
+	auto *editScroll = new QScrollArea(stack_);
+	editScroll->setWidgetResizable(true);
+	editScroll->setFrameShape(QFrame::NoFrame);
+	editScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	editScroll->setWidget(editPage_);
+	stack_->addWidget(editScroll);
+	connect(form_, &PlatformForm::submitted, this, &SettingsDialog::saveEdit);
+	connect(form_, &PlatformForm::canContinueChanged, this, [this](bool ok) { saveEdit_->setEnabled(ok); });
 
-	updateCheck_ = new QCheckBox(T("Settings.UpdateCheck"), this);
-	updateCheck_->setChecked(Config::instance().updateCheckEnabled);
-	describe(updateCheck_, T("Settings.UpdateCheck"), T("Settings.UpdateCheck.Tip"));
-	layout->addWidget(updateCheck_);
-
-	auto *bottom = new QHBoxLayout();
-	auto *wizard = new QPushButton(T("Settings.RunWizard"), this);
-	describe(wizard, T("Settings.RunWizard"));
-	auto *cancel = new QPushButton(T("Common.Cancel"), this);
-	auto *save = new QPushButton(T("Common.Save"), this);
-	describe(cancel, T("Common.Cancel"));
-	describe(save, T("Common.Save"));
-	makePrimary(save, colors_);
-	bottom->addWidget(wizard);
-	bottom->addStretch(1);
-	bottom->addWidget(cancel);
-	bottom->addWidget(save);
-	layout->addLayout(bottom);
-
-	connect(add, &QPushButton::clicked, this, &SettingsDialog::addDestination);
-	connect(edit_, &QPushButton::clicked, this, &SettingsDialog::editSelected);
-	connect(table_, &QTableWidget::itemActivated, this, [this] { editSelected(); });
-	connect(table_, &QTableWidget::itemSelectionChanged, this,
-		[this] { edit_->setEnabled(table_->currentRow() >= 1); });
-	connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
-	connect(save, &QPushButton::clicked, this, &SettingsDialog::save);
-	connect(wizard, &QPushButton::clicked, this, [this] {
-		reject();
-		SetupWizard::showWizard(parentWidget());
+	footer_ = new QFrame(this);
+	footer_->setObjectName(QStringLiteral("footer"));
+	auto *foot = new QHBoxLayout(footer_);
+	foot->setContentsMargins(20, 14, 20, 14);
+	foot->setSpacing(8);
+	removeOnEdit_ = makeButton(QString(), "quiet", 38, footer_);
+	setTone(removeOnEdit_, "bad");
+	cancelEdit_ = makeButton(T("Common.Cancel"), "secondary", 38, footer_);
+	saveEdit_ = makeButton(T("Common.Save"), "primary", 38, footer_);
+	close_ = makeButton(T("Common.Close"), "secondary", 38, footer_);
+	foot->addWidget(removeOnEdit_);
+	foot->addStretch(1);
+	foot->addWidget(cancelEdit_);
+	foot->addWidget(saveEdit_);
+	foot->addWidget(close_);
+	outer->addWidget(footer_);
+	connect(close_, &QPushButton::clicked, this, &QDialog::accept);
+	connect(cancelEdit_, &QPushButton::clicked, this, &SettingsDialog::showList);
+	connect(saveEdit_, &QPushButton::clicked, this, &SettingsDialog::saveEdit);
+	connect(removeOnEdit_, &QPushButton::clicked, this, [this] {
+		// The confirm happens in the list, on the row itself.
+		confirmingRemove_ = editId_;
+		showList();
 	});
-	connect(account_, &QPushButton::clicked, this, [this] {
-		BluFoxApi &api = BluFoxApi::instance();
-		if (api.isSignedIn()) {
-			if (QMessageBox::question(this, T("Settings.Disconnect"), T("Settings.Disconnect.Confirm")) ==
-			    QMessageBox::Yes)
-				api.signOut();
-		} else {
-			QDialog dialog(this);
-			dialog.setWindowTitle(T("SignIn.Title"));
-			auto *l = new QVBoxLayout(&dialog);
-			auto *panel = new DeviceCodePanel(&dialog);
-			panel->applyTheme(colors_);
-			l->addWidget(panel);
-			connect(panel, &DeviceCodePanel::finished, &dialog,
-				[&dialog](bool ok) { ok ? dialog.accept() : dialog.reject(); });
-			panel->begin();
-			dialog.exec();
-			api.cancelDeviceLogin();
-		}
-		updateAccount();
-	});
-	connect(&BluFoxApi::instance(), &BluFoxApi::signedInChanged, this, &SettingsDialog::updateAccount);
-	connect(&BluFoxApi::instance(), &BluFoxApi::summaryUpdated, this, &SettingsDialog::updateAccount);
 
-	fillTable();
-	updateAccount();
-	edit_->setEnabled(false);
-	table_->setFocus();
+	connect(&OutputManager::instance(), &OutputManager::liveChanged, this, [this] { refreshUpdates(); });
+	BluFoxApi &api = BluFoxApi::instance();
+	connect(&api, &BluFoxApi::signedInChanged, this, &SettingsDialog::refreshAccount);
+	connect(&api, &BluFoxApi::summaryUpdated, this, &SettingsDialog::refreshAccount);
+	connect(&api, &BluFoxApi::avatarUpdated, this, &SettingsDialog::refreshAccount);
+	connect(&UpdateCheck::instance(), &UpdateCheck::checked, this, &SettingsDialog::refreshUpdates);
+	connect(&UpdateCheck::instance(), &UpdateCheck::updateAvailable, this, &SettingsDialog::refreshUpdates);
+	connect(&Updater::instance(), &Updater::changed, this, &SettingsDialog::refreshUpdates);
+
+	resize(640, 620);
+	showList();
 }
 
-SettingsDialog::~SettingsDialog()
+void SettingsDialog::showList()
 {
-	for (auto &entry : pendingKeys_)
-		secrets::wipe(entry.second);
+	stack_->setCurrentIndex(0);
+	removeOnEdit_->hide();
+	cancelEdit_->hide();
+	saveEdit_->hide();
+	close_->show();
+	close_->setDefault(true);
+	refreshPlatforms();
+	refreshAccount();
+	refreshUpdates();
 }
 
-void SettingsDialog::fillTable()
+void SettingsDialog::refreshPlatforms()
 {
+	clearLayout(platformsBody_);
+	Config &cfg = Config::instance();
 	OutputManager &om = OutputManager::instance();
 	const MainStreamInfo main = om.mainStream();
-	table_->setRowCount(0);
 
-	const QString mainName = main.platform == Platform::Custom
-					 ? T("Main.Name")
-					 : QString::fromUtf8(platformInfo(main.platform).displayName);
-	table_->insertRow(0);
-	table_->setItem(0, 0, item(mainName, platformIcon(main.platform)));
-	table_->setItem(0, 1, item(main.streamConfigured ? T("Main.SetIn") : T("Main.NotSetUp")));
-	table_->setItem(0, 2, item(T("Settings.MainEncoder")));
-	table_->setItem(0, 3, item(T("Settings.MainKey")));
-	table_->setItem(0, 4, item(T("Common.Yes")));
-	for (int c = 0; c < 5; ++c)
-		table_->item(0, c)->setToolTip(T("Settings.MainRow.Tip"));
-	// OBS's own stream can't be removed here, only opened in OBS's Settings.
-	auto *openObs = new QPushButton(T("Main.OpenSettings"), table_);
-	describe(openObs, T("Main.OpenSettings"), T("Main.OpenSettings.Tip"));
-	connect(openObs, &QPushButton::clicked, this, [this] {
-		openObsSettings();
-		QTimer::singleShot(0, this, &SettingsDialog::fillTable);
-	});
-	table_->setCellWidget(0, 5, openObs);
+	if (cfg.destinations.isEmpty()) {
+		// Only OBS's own stream so far: the group teaches what to do.
+		auto *empty = new QWidget(listPage_);
+		auto *el = new QVBoxLayout(empty);
+		el->setContentsMargins(18, 22, 18, 22);
+		el->setSpacing(10);
+		el->addWidget(makeLabel(T("Settings.Empty.Title"), "emptyTitle", empty, true));
+		el->addWidget(makeLabel(T("Settings.Empty.Text"), "emptyText", empty, true));
+		auto *add = makeButton(T("Settings.Add"), "primary", 40, empty);
+		add->setIcon(lineIconSet(QStringLiteral("plus"), colors_.onEmber));
+		connect(add, &QPushButton::clicked, this, [this] { stack_->setCurrentWidget(pickPage_); });
+		auto *row = new QHBoxLayout();
+		row->addWidget(add);
+		row->addStretch(1);
+		el->addLayout(row);
+		platformsBody_->addWidget(empty);
+		addButton_->hide(); // the page's only ember button is the one above
+		return;
+	}
+	addButton_->show();
 
-	for (const Destination &d : destinations_) {
-		const int row = table_->rowCount();
-		table_->insertRow(row);
-		const bool hasKey = pendingKeys_.count(d.id) ? !pendingKeys_[d.id].empty()
-							     : Config::instance().hasKey(d.id);
-		table_->setItem(row, 0, item(d.displayName(), platformIcon(d.platform)));
-		table_->setItem(row, 1, item(d.server));
-		table_->setItem(row, 2,
-				item(encoderText(om.previewDecision(d, main)) +
-				     (d.delaySeconds > 0 ? T("Settings.Delay").arg(d.delaySeconds) : QString())));
-		table_->setItem(row, 3, item(hasKey ? T("Settings.KeyStored") : T("Settings.KeyMissing")));
-		table_->setItem(row, 4, item(d.startWithObs ? T("Common.Yes") : T("Common.No")));
-		auto *remove = new QToolButton(table_);
-		remove->setText(QStringLiteral("×"));
-		remove->setAutoRaise(true);
-		remove->setFocusPolicy(Qt::StrongFocus);
-		describe(remove, T("Remove.Name").arg(d.displayName()), T("Remove.Tip"));
-		remove->setAccessibleDescription(T("Remove.Tip"));
+	// OBS's own stream: set in OBS, so the row opens OBS's Settings.
+	auto *obsRow = new PlatformRow(64, listPage_);
+	obsRow->setPlatform(main.platform,
+			    main.platform == Platform::Custom ? T("Main.Name") : platformName(main.platform));
+	obsRow->setSub(main.streamConfigured ? T("Settings.ObsRow") : T("Settings.ObsRow.NotSetUp"),
+		       main.streamConfigured ? "" : "warn");
+	auto *open = makeButton(T("Settings.Open"), "secondary", 34, obsRow);
+	describe(open, T("Settings.Open"), T("Main.OpenSettings.Tip"));
+	connect(open, &QPushButton::clicked, this, [] { openObsSettings(); });
+	obsRow->right()->addWidget(open);
+	platformsBody_->addWidget(obsRow);
+
+	const int count = cfg.destinations.size();
+	for (int i = 0; i < count; ++i) {
+		const Destination d = cfg.destinations[i];
 		const QString id = d.id;
-		connect(remove, &QToolButton::clicked, this, [this, id] { removeDestination(id); });
-		table_->setCellWidget(row, 5, remove);
+		auto *row = new PlatformRow(64, listPage_);
+		row->setPlatform(d.platform, d.displayName());
+		row->setLast(i == count - 1);
+		if (confirmingRemove_ == id) {
+			// The row turns into the question; nothing else on the page changes.
+			row->setConfirming(true);
+			row->nameLabel()->setText(T("Settings.Remove.Ask").arg(d.displayName()));
+			row->nameLabel()->setWordWrap(true);
+			row->setSub(QString());
+			auto *cancel = makeButton(T("Common.Cancel"), "quiet", 34, row);
+			setTone(cancel, "text");
+			auto *remove = makeButton(T("Settings.Remove"), "danger", 34, row);
+			describe(remove, T("Settings.Remove.Name").arg(d.displayName()));
+			connect(cancel, &QPushButton::clicked, this, [this] {
+				confirmingRemove_.clear();
+				QTimer::singleShot(0, this, &SettingsDialog::refreshPlatforms);
+			});
+			connect(remove, &QPushButton::clicked, this, [this, id] { removeConfirmed(id); });
+			row->right()->addWidget(cancel);
+			row->right()->addWidget(remove);
+			row->setAccessibleName(row->nameLabel()->text());
+			platformsBody_->addWidget(row);
+			QTimer::singleShot(0, cancel, [cancel] { cancel->setFocus(); });
+			continue;
+		}
+		const EncoderDecision dec = om.previewDecision(d, main);
+		QString sub = QStringLiteral("%1p%2").arg(dec.effective.height).arg(dec.effective.fps);
+		const char *tone = "";
+		if (!cfg.hasKey(id)) {
+			sub = T("Dock.NoKey");
+			tone = "bad";
+		}
+		auto probe = probeText_.find(id);
+		if (probe != probeText_.end()) {
+			sub = probe->second;
+			tone = probeOk_[id] ? "" : "bad";
+		}
+		row->setSub(sub, tone);
+		auto *label = makeLabel(T("Settings.WithGoLive"), "switchLabel", row);
+		auto *sw = new Switch(row);
+		sw->setColors(colors_.ember, colors_.dark ? QColor(0x4a, 0x4f, 0x5e) : colors_.buttonBorder,
+			      colors_.focus);
+		sw->setChecked(d.startWithObs && d.enabled);
+		sw->setAccessibleName(T("Settings.WithGoLive.Name").arg(d.displayName()));
+		sw->setToolTip(T("Settings.WithGoLive.Tip"));
+		label->setBuddy(sw);
+		connect(sw, &Switch::clicked, this, [id](bool on) {
+			if (Destination *dest = Config::instance().find(id)) {
+				dest->startWithObs = on;
+				if (on)
+					dest->enabled = true;
+				Config::instance().save();
+				OutputManager::instance().reloadConfig();
+			}
+		});
+		auto *more = new QToolButton(row);
+		more->setObjectName(QStringLiteral("more"));
+		more->setPopupMode(QToolButton::InstantPopup);
+		more->setFocusPolicy(Qt::StrongFocus);
+		more->setCursor(Qt::PointingHandCursor);
+		more->setIcon(lineIconSet(QStringLiteral("dots"), colors_.text2));
+		more->setIconSize(QSize(20, 20));
+		more->setFixedSize(34, 34);
+		more->setStyleSheet(
+			QStringLiteral("QToolButton { border: 0; border-radius: 8px; background: transparent; }"
+				       "QToolButton::menu-indicator { image: none; width: 0; }"
+				       "QToolButton:hover { background: %1; }"
+				       "QToolButton:focus { border: 2px solid %2; }")
+				.arg(colors_.raised.name(), colors_.focus.name()));
+		describe(more, T("Settings.More").arg(d.displayName()));
+		auto *menu = new QMenu(more);
+		menu->setStyleSheet(menuStyleSheet(colors_));
+		menu->addAction(lineIconSet(QStringLiteral("edit"), colors_.text2), T("Settings.Edit"), this,
+				[this, id] { openEdit(id); });
+		menu->addAction(lineIconSet(QStringLiteral("refresh"), colors_.text2), T("Settings.Test"), this,
+				[this, id] { testConnection(id); });
+		menu->addSeparator();
+		menu->addAction(lineIconSet(QStringLiteral("trash"), colors_.bad), T("Settings.Remove"), this,
+				[this, id] {
+					confirmingRemove_ = id;
+					QTimer::singleShot(0, this, &SettingsDialog::refreshPlatforms);
+				});
+		more->setMenu(menu);
+		row->right()->addWidget(label);
+		row->right()->addWidget(sw);
+		row->right()->addWidget(more);
+		row->setAccessibleName(d.displayName() + QStringLiteral(". ") + sub);
+		platformsBody_->addWidget(row);
 	}
-	table_->resizeColumnToContents(0);
-	table_->resizeColumnToContents(5);
-	load_->setText(extraEncoderLoadText(destinations_));
-	load_->setVisible(!load_->text().isEmpty());
 }
 
-void SettingsDialog::addDestination()
+void SettingsDialog::refreshAccount()
 {
-	DestinationDialog dialog(nullptr, this);
-	if (dialog.exec() != QDialog::Accepted)
-		return;
-	const Destination d = dialog.destination();
-	destinations_.push_back(d);
-	std::string key = dialog.takeKey();
-	pendingKeys_[d.id] = key;
-	secrets::wipe(key);
-	fillTable();
-	table_->selectRow(table_->rowCount() - 1);
-}
-
-void SettingsDialog::editSelected()
-{
-	const int row = table_->currentRow();
-	if (row < 1 || row - 1 >= destinations_.size())
-		return;
-	Destination &d = destinations_[row - 1];
-	DestinationDialog dialog(&d, this);
-	if (dialog.exec() != QDialog::Accepted)
-		return;
-	d = dialog.destination();
-	std::string key = dialog.takeKey();
-	if (!key.empty()) {
-		secrets::wipe(pendingKeys_[d.id]);
-		pendingKeys_[d.id] = key;
-	}
-	secrets::wipe(key);
-	fillTable();
-	table_->selectRow(row);
-}
-
-void SettingsDialog::removeDestination(const QString &id)
-{
-	int index = -1;
-	for (int i = 0; i < destinations_.size(); ++i)
-		if (destinations_[i].id == id)
-			index = i;
-	if (index < 0)
-		return;
-	const Destination d = destinations_[index];
-	if (!confirmRemove(d.displayName(), this))
-		return;
-	removed_ << d.id;
-	auto it = pendingKeys_.find(d.id);
-	if (it != pendingKeys_.end()) {
-		secrets::wipe(it->second);
-		pendingKeys_.erase(it);
-	}
-	destinations_.removeAt(index);
-	// The clicked × belongs to the table: rebuild it on the next turn.
-	QTimer::singleShot(0, this, [this] {
-		fillTable();
-		table_->setFocus();
-	});
-}
-
-void SettingsDialog::updateAccount()
-{
+	clearLayout(accountBody_);
 	BluFoxApi &api = BluFoxApi::instance();
+	auto *row = new QWidget(listPage_);
+	row->setMinimumHeight(60);
+	auto *l = new QHBoxLayout(row);
+	l->setContentsMargins(14, 8, 14, 8);
+	l->setSpacing(12);
+	auto *pic = new QLabel(row);
+	pic->setFixedSize(32, 32);
+	auto *texts = new QVBoxLayout();
+	texts->setSpacing(2);
+	QPushButton *action = nullptr;
 	if (api.isSignedIn()) {
 		const QString name = api.summary().displayName;
-		accountStatus_->setText(name.isEmpty() ? T("Settings.Connected") : T("Settings.ConnectedAs").arg(name));
-		account_->setText(T("Settings.Disconnect"));
-		describe(account_, T("Settings.Disconnect"), T("Settings.Disconnect.Tip"));
+		pic->setPixmap(avatarPixmap(api.avatar(), name, 32, devicePixelRatioF()));
+		texts->addWidget(makeLabel(name.isEmpty() ? T("Settings.Connected") : name, "platformName", row));
+		texts->addWidget(makeLabel(T("Settings.Account.Sub"), "platformSub", row));
+		action = makeButton(T("Settings.Disconnect"), "quiet", 34, row);
+		describe(action, T("Settings.Disconnect"), T("Settings.Disconnect.Tip"));
+		connect(action, &QPushButton::clicked, this, [] { BluFoxApi::instance().signOut(); });
 	} else {
-		accountStatus_->setText(T("Settings.NotConnected"));
-		account_->setText(T("Settings.Connect"));
-		describe(account_, T("Settings.Connect"), T("Settings.Connect.Tip"));
+		pic->setPixmap(foxMark(32, devicePixelRatioF()));
+		texts->addWidget(makeLabel(T("Settings.NotConnected"), "platformName", row));
+		texts->addWidget(makeLabel(T("Settings.NotConnected.Sub"), "platformSub", row, true));
+		action = makeButton(T("Dock.Connect"), "secondary", 34, row);
+		connect(action, &QPushButton::clicked, this, [this] { SetupWizard::showConnect(this); });
 	}
+	l->addWidget(pic);
+	l->addLayout(texts, 1);
+	l->addWidget(action);
+	accountBody_->addWidget(row);
 }
 
-bool SettingsDialog::confirmTwitchRules(const QVector<Destination> &destinations, QWidget *parent)
+void SettingsDialog::refreshUpdates()
 {
-	OutputManager &om = OutputManager::instance();
-	const MainStreamInfo main = om.mainStream();
-	std::vector<NamedQuality> qualities;
-	if (main.streamConfigured || main.active)
-		qualities.push_back({"__main__", main.platform, main.encoder.video});
-	for (const Destination &d : destinations)
-		if (d.enabled)
-			qualities.push_back(
-				{d.displayName().toStdString(), d.platform, om.previewDecision(d, main).effective});
-	const auto violations = twitchFirstViolations(qualities);
-	if (violations.empty())
-		return true;
-	QStringList names;
-	for (const auto &n : violations)
-		names << QString::fromStdString(n == "__main__" ? T("Main.Name").toStdString() : n);
-	return QMessageBox::warning(parent, T("Twitch.Warning.Title"),
-				    T("Twitch.Warning.Text").arg(names.join(QStringLiteral(", "))),
-				    QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Save;
-}
-
-void SettingsDialog::save()
-{
-	if (!confirmTwitchRules(destinations_, this))
-		return;
-
+	clearLayout(updatesBody_);
 	Config &cfg = Config::instance();
-	QPointer<QWidget> parent = parentWidget();
-	auto warned = std::make_shared<bool>(false);
-	for (auto &entry : pendingKeys_) {
-		if (!entry.second.empty()) {
-			cfg.setKey(entry.first, entry.second, nullptr, [parent, warned](bool stored) {
-				if (stored || *warned)
-					return;
-				*warned = true;
-				QMessageBox::warning(parent, T("Settings.Title"), T("Settings.SessionOnly"));
-			});
+	UpdateCheck &uc = UpdateCheck::instance();
+	Updater &up = Updater::instance();
+	const QString current = UpdateCheck::currentVersion();
+
+	auto switchRow = [this](const QString &title, const QString &sub, const QString &label, bool on, bool last,
+				std::function<void(bool)> changed) {
+		auto *row = new QFrame(listPage_);
+		row->setObjectName(QStringLiteral("platformRow"));
+		row->setProperty("last", last);
+		row->setMinimumHeight(52);
+		auto *l = new QHBoxLayout(row);
+		l->setContentsMargins(14, 8, 14, 8);
+		l->setSpacing(10);
+		auto *texts = new QVBoxLayout();
+		texts->setSpacing(2);
+		texts->addWidget(makeLabel(title, "platformName", row, true));
+		if (!sub.isEmpty())
+			texts->addWidget(makeLabel(sub, "platformSub", row, true));
+		l->addLayout(texts, 1);
+		auto *lab = makeLabel(label, "switchLabel", row);
+		auto *sw = new Switch(row);
+		sw->setColors(colors_.ember, colors_.dark ? QColor(0x4a, 0x4f, 0x5e) : colors_.buttonBorder,
+			      colors_.focus);
+		sw->setChecked(on);
+		sw->setAccessibleName(label);
+		sw->setAccessibleDescription(sub);
+		lab->setBuddy(sw);
+		connect(sw, &Switch::clicked, this, [changed](bool v) { changed(v); });
+		l->addWidget(lab);
+		l->addWidget(sw);
+		updatesBody_->addWidget(row);
+	};
+
+	if (cfg.updateCheckEnabled && uc.hasUpdate()) {
+		const QString v = UpdateCheck::displayVersion(uc.latestTag());
+		auto *row = new QFrame(listPage_);
+		row->setObjectName(QStringLiteral("platformRow"));
+		auto *outer = new QVBoxLayout(row);
+		outer->setContentsMargins(14, 8, 14, 10);
+		outer->setSpacing(8);
+		auto *l = new QHBoxLayout();
+		l->setSpacing(12);
+		auto *fox = new QLabel(row);
+		fox->setPixmap(foxMark(28, devicePixelRatioF()));
+		auto *texts = new QVBoxLayout();
+		texts->setSpacing(2);
+		texts->addWidget(makeLabel(T("Settings.Update.Out").arg(v), "platformName", row));
+		auto *sub = makeLabel(T("Settings.Update.YouHave").arg(current), "platformSub", row, true);
+		texts->addWidget(sub);
+		l->addWidget(fox);
+		l->addLayout(texts, 1);
+		outer->addLayout(l);
+		const UpdateBlock block = up.block();
+		const QString blockText = block == UpdateBlock::Recording ? T("Update.Blocked.Recording")
+									  : T("Update.Blocked.Streaming");
+		if (!Updater::supported()) {
+			// macOS and Linux: the release page, nothing is downloaded.
+			auto *b = makeButton(T("Update.ViewOnGitHub"), "secondary", 36, row);
+			b->setIcon(lineIconSet(QStringLiteral("ext"), colors_.text));
+			connect(b, &QPushButton::clicked, this, [url = uc.releaseUrl()] { openHttpsLink(url); });
+			l->addWidget(b);
+		} else {
+			switch (up.state()) {
+			case Updater::State::Idle:
+			case Updater::State::Failed:
+				if (block != UpdateBlock::None) {
+					sub->setText(blockText);
+				} else {
+					auto *b = makeButton(T("Menu.Update").arg(v), "secondary", 36, row);
+					b->setIcon(lineIconSet(QStringLiteral("download"), colors_.text));
+					describe(b, b->text(), T("Settings.Update.Tip"));
+					connect(b, &QPushButton::clicked, this,
+						[tag = uc.latestTag()] { Updater::instance().start(tag); });
+					l->addWidget(b);
+					if (up.state() == Updater::State::Failed) {
+						sub->setText(T(up.errorKey()));
+						setTone(sub, "bad");
+					}
+				}
+				break;
+			case Updater::State::Fetching:
+			case Updater::State::Downloading: {
+				sub->setText(T("Update.Downloading").arg(UpdateCheck::displayVersion(up.tag())));
+				auto *bar = new QProgressBar(row);
+				bar->setObjectName(QStringLiteral("meter"));
+				bar->setTextVisible(false);
+				bar->setRange(0, 100);
+				bar->setValue(up.progress());
+				bar->setAccessibleName(sub->text());
+				outer->addWidget(bar);
+				auto *cancel = makeButton(T("Common.Cancel"), "quiet", 34, row);
+				connect(cancel, &QPushButton::clicked, this, [] { Updater::instance().cancel(); });
+				l->addWidget(cancel);
+				break;
+			}
+			case Updater::State::Ready:
+				if (block != UpdateBlock::None) {
+					sub->setText(blockText);
+					break;
+				}
+				{
+					sub->setText(up.errorKey().isEmpty() ? T("Update.Ready.Text")
+									     : T(up.errorKey()) + QLatin1Char(' ') +
+										       T("Update.Ready.Text"));
+					auto *restart = makeButton(T("Update.Restart"), "primary", 36, row);
+					connect(restart, &QPushButton::clicked, this, [] {
+						Updater::instance().installAndRestart(
+							Config::instance().reopenObsAfterUpdate);
+					});
+					l->addWidget(restart);
+					auto *reopen = new QCheckBox(T("Update.Reopen"), row);
+					reopen->setObjectName(QStringLiteral("plainCheck"));
+					reopen->setChecked(cfg.reopenObsAfterUpdate);
+					connect(reopen, &QCheckBox::toggled, this, [](bool on) {
+						Config::instance().reopenObsAfterUpdate = on;
+						Config::instance().save();
+					});
+					outer->addWidget(reopen);
+				}
+				break;
+			case Updater::State::Waiting:
+				sub->setText(T("Update.Waiting.Text"));
+				break;
+			}
 		}
-		secrets::wipe(entry.second);
+		updatesBody_->addWidget(row);
 	}
-	pendingKeys_.clear();
-	for (const QString &id : removed_) {
-		OutputManager::instance().stop(id);
-		cfg.removeKey(id);
+
+	const QString newest = uc.checking() ? T("Settings.Update.Checking")
+					     : (uc.hasUpdate() ? T("Settings.Update.Running").arg(current)
+							       : T("Settings.Update.Newest").arg(current));
+	switchRow(newest, cfg.updateCheckEnabled ? QString() : T("Settings.Update.Off"), T("Settings.Update.Check"),
+		  cfg.updateCheckEnabled, false, [this](bool on) {
+			  Config::instance().updateCheckEnabled = on;
+			  Config::instance().save();
+			  if (on)
+				  UpdateCheck::instance().checkIfDue(true);
+			  QTimer::singleShot(0, this, &SettingsDialog::refreshUpdates);
+		  });
+	switchRow(T("Settings.Beta"), T("Settings.Beta.Sub"), T("Settings.Beta.Label"), uc.betaUpdates(), true,
+		  [this](bool on) {
+			  UpdateCheck::instance().setBetaUpdates(on);
+			  QTimer::singleShot(0, this, &SettingsDialog::refreshUpdates);
+		  });
+}
+
+void SettingsDialog::openEdit(const QString &id)
+{
+	const Destination *d = Config::instance().find(id);
+	if (!d) {
+		showList();
+		return;
 	}
-	cfg.destinations = destinations_;
-	cfg.updateCheckEnabled = updateCheck_->isChecked();
+	editId_ = id;
+	editIsNew_ = false;
+	form_->setDestination(*d, false);
+	form_->applyTheme(colors_);
+	stack_->setCurrentIndex(2);
+	removeOnEdit_->setText(T("Settings.RemoveName").arg(d->displayName()));
+	describe(removeOnEdit_, removeOnEdit_->text(), T("Settings.Remove.Tip"));
+	removeOnEdit_->show();
+	cancelEdit_->show();
+	saveEdit_->show();
+	saveEdit_->setEnabled(true);
+	saveEdit_->setDefault(true);
+	close_->hide();
+	form_->focusFirstField();
+}
+
+void SettingsDialog::openNew(Platform p)
+{
+	const Destination d = newDestination(p);
+	editId_ = d.id;
+	editIsNew_ = true;
+	form_->setDestination(d, true);
+	form_->applyTheme(colors_);
+	stack_->setCurrentIndex(2);
+	removeOnEdit_->hide();
+	cancelEdit_->show();
+	saveEdit_->show();
+	saveEdit_->setText(T("Common.Add"));
+	saveEdit_->setEnabled(true);
+	close_->hide();
+	form_->focusFirstField();
+}
+
+void SettingsDialog::saveEdit()
+{
+	if (!form_->validate())
+		return;
+	Config &cfg = Config::instance();
+	Destination d = form_->destination();
+	std::string key = form_->takeKey();
+	if (editIsNew_) {
+		d.startWithObs = true;
+		d.enabled = true;
+		cfg.destinations.push_back(d);
+	} else if (Destination *old = cfg.find(d.id)) {
+		*old = d;
+	}
+	QPointer<QWidget> self(this);
+	if (!key.empty())
+		cfg.setKey(d.id, key, this, [self](bool stored) {
+			if (!stored && self)
+				QMessageBox::warning(self, T("Settings.Title"), T("Settings.SessionOnly"));
+		});
+	secrets::wipe(key);
 	cfg.save();
 	OutputManager::instance().reloadConfig();
-	accept();
+	probeText_.erase(d.id);
+	saveEdit_->setText(T("Common.Save"));
+	showList();
+}
+
+void SettingsDialog::removeConfirmed(const QString &id)
+{
+	Config &cfg = Config::instance();
+	OutputManager::instance().stop(id);
+	// The key goes from the credential store first, then the row.
+	cfg.removeKey(id);
+	for (int i = 0; i < cfg.destinations.size(); ++i) {
+		if (cfg.destinations[i].id == id) {
+			cfg.destinations.removeAt(i);
+			break;
+		}
+	}
+	cfg.save();
+	OutputManager::instance().reloadConfig();
+	confirmingRemove_.clear();
+	QTimer::singleShot(0, this, [this] {
+		refreshPlatforms();
+		addButton_->setFocus();
+	});
+}
+
+void SettingsDialog::testConnection(const QString &id)
+{
+	const Destination *d = Config::instance().find(id);
+	if (!d)
+		return;
+	const QString name = d->displayName();
+	probeText_[id] = T("Settings.Test.Running");
+	probeOk_[id] = true;
+	refreshPlatforms();
+	probeIngest(d->server, this, [this, id, name](ProbeResult r) {
+		switch (r) {
+		case ProbeResult::Reached:
+			probeText_[id] = T("Settings.Test.Ok").arg(name);
+			probeOk_[id] = true;
+			break;
+		case ProbeResult::Unreachable:
+			probeText_[id] = T("Settings.Test.Unreachable").arg(name);
+			probeOk_[id] = false;
+			break;
+		case ProbeResult::BadServer:
+			probeText_[id] = T("Form.Error.ServerInvalid");
+			probeOk_[id] = false;
+			break;
+		}
+		if (stack_->currentIndex() == 0)
+			refreshPlatforms();
+	});
 }
 
 } // namespace blufox

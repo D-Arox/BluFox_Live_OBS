@@ -64,8 +64,10 @@ target_sources(
     src/core/platforms.cpp
     src/core/presets.cpp
     src/core/quality.cpp
+    src/core/sha256.cpp
     src/core/speedtest.cpp
     src/core/status.cpp
+    src/core/update.cpp
     src/core/url.cpp
     src/core/version.cpp
     src/secrets/credential_store_common.cpp
@@ -73,12 +75,15 @@ target_sources(
     src/net/http_client.cpp
     src/net/blufox_api.cpp
     src/net/update_check.cpp
+    src/net/updater.cpp
+    src/net/ingest_probe.cpp
     src/multistream/canvas.cpp
     src/multistream/config.cpp
     src/multistream/config_data.cpp
     src/multistream/output_manager.cpp
     src/multistream/speed_test.cpp
     src/ui/theme.cpp
+    src/ui/controls.cpp
     src/ui/widgets.cpp
     src/ui/chat_view.cpp
     src/ui/dock.cpp

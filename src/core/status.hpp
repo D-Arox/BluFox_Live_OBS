@@ -53,4 +53,8 @@ private:
 // "1:42:10" or "12:05".
 std::string formatDuration(int64_t seconds);
 
+// The dock's live clock: always hours, minutes and seconds ("0:00:02",
+// "1:42:10", "10:42:10"), so the big number never changes width class.
+std::string formatClock(int64_t seconds);
+
 } // namespace blufox

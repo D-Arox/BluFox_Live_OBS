@@ -2,6 +2,15 @@
 #include "theme.hpp"
 #include "i18n.hpp"
 
+#include <QFile>
+#include <QHash>
+#include <QPainter>
+#include <QStyle>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 namespace blufox {
 
 namespace {
@@ -16,9 +25,17 @@ QColor toQColor(Rgb c)
 	return QColor(c.r, c.g, c.b);
 }
 
-QColor dotColor(Rgb base, Rgb bg)
+QColor readable(Rgb fg, Rgb bg1, Rgb bg2, double ratio = kMinTextContrast)
 {
-	return toQColor(ensureContrast(base, bg, 3.0));
+	// Good on both surfaces: the window and the grouped lists on it.
+	Rgb out = ensureContrast(fg, bg1, ratio);
+	out = ensureContrast(out, bg2, ratio);
+	return toQColor(out);
+}
+
+QString rgba(const QColor &c, double alpha)
+{
+	return QStringLiteral("rgba(%1,%2,%3,%4)").arg(c.red()).arg(c.green()).arg(c.blue()).arg(alpha, 0, 'f', 2);
 }
 
 } // namespace
@@ -27,18 +44,42 @@ ThemeColors themeColors(const QPalette &palette)
 {
 	ThemeColors c;
 	const Rgb bg = toRgb(palette.color(QPalette::Window));
-	const Rgb text = ensureContrast(toRgb(palette.color(QPalette::WindowText)), bg);
 	c.dark = isDark(bg);
+	const Rgb lift = c.dark ? Rgb{0xff, 0xff, 0xff} : Rgb{0x00, 0x00, 0x00};
+	const Rgb deep = c.dark ? Rgb{0x00, 0x00, 0x00} : Rgb{0xff, 0xff, 0xff};
+	// On OBS's Yami these land on the boards' values: #272a33 rows,
+	// #30333e raised, #3a3e4a lines, #3a3e4b buttons with #4c5161 borders.
+	const Rgb base = mix(bg, lift, c.dark ? 0.045 : 0.035);
 	c.background = toQColor(bg);
+	c.base = toQColor(base);
+	c.raised = toQColor(mix(bg, lift, c.dark ? 0.075 : 0.06));
+	c.line = toQColor(mix(bg, lift, c.dark ? 0.12 : 0.12));
+	c.button = toQColor(mix(bg, lift, c.dark ? 0.12 : 0.07));
+	c.buttonBorder = toQColor(mix(bg, lift, c.dark ? 0.2 : 0.25));
+	c.field = toQColor(mix(bg, deep, c.dark ? 0.25 : 0.6));
+	c.menu = toQColor(mix(bg, lift, c.dark ? 0.07 : 0.0));
+
+	const Rgb text = ensureContrast(toRgb(palette.color(QPalette::WindowText)), bg, 7.0);
 	c.text = toQColor(text);
-	c.muted = toQColor(ensureContrast(mix(text, bg, 0.35), bg));
-	c.border = toQColor(mix(text, bg, 0.8));
+	c.text2 = readable(mix(text, bg, 0.25), bg, base);
+	c.text3 = readable(mix(text, bg, 0.38), bg, base);
+
 	c.ember = toQColor(kEmber);
-	c.onEmber = toQColor(textOn(kEmber));
-	c.ok = dotColor(c.dark ? Rgb{0x5f, 0xd3, 0x8d} : Rgb{0x1a, 0x7f, 0x45}, bg);
-	c.warn = dotColor(c.dark ? Rgb{0xf0, 0xb4, 0x3c} : Rgb{0x9a, 0x62, 0x00}, bg);
-	c.bad = dotColor(c.dark ? Rgb{0xff, 0x6b, 0x6b} : Rgb{0xc0, 0x25, 0x25}, bg);
-	c.idle = dotColor(mix(text, bg, 0.5), bg);
+	c.onEmber = QColor(0x1a, 0x0b, 0x05);
+	c.emberText = readable(c.dark ? Rgb{0xff, 0x9a, 0x6b} : Rgb{0xb4, 0x3c, 0x12}, bg, base);
+	c.focus = c.dark ? QColor(0xff, 0x9a, 0x6b) : QColor(0xb4, 0x3c, 0x12);
+
+	c.ok = readable(c.dark ? Rgb{0x5f, 0xd3, 0x8d} : Rgb{0x1a, 0x7f, 0x45}, bg, base);
+	c.warn = readable(c.dark ? Rgb{0xf0, 0xb4, 0x3c} : Rgb{0x8a, 0x58, 0x00}, bg, base);
+	c.bad = readable(c.dark ? Rgb{0xff, 0x8a, 0x8a} : Rgb{0xb4, 0x1f, 0x1f}, bg, base);
+	c.info = readable(c.dark ? Rgb{0x8a, 0xb4, 0xf8} : Rgb{0x1f, 0x5f, 0xc4}, bg, base);
+	c.idle = toQColor(ensureContrast(mix(text, bg, 0.5), bg, 3.0));
+
+	c.live = QColor(0xb8, 0x20, 0x2f);
+	c.onLive = QColor(0xff, 0xff, 0xff);
+	c.liveSub = QColor(0xff, 0xe1, 0xe4);
+	c.danger = QColor(0xd9, 0x36, 0x3e);
+	c.onDanger = QColor(0xff, 0xff, 0xff);
 	return c;
 }
 
@@ -78,6 +119,16 @@ QString stateText(OutputState state)
 	return T("State.Off");
 }
 
+QPixmap platformTile(Platform p, int px, qreal dpr)
+{
+	const QSize size = QSize(px, px) * dpr;
+	QPixmap pixmap = platformIcon(p).pixmap(size);
+	if (pixmap.size() != size)
+		pixmap = pixmap.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+	pixmap.setDevicePixelRatio(dpr);
+	return pixmap;
+}
+
 QIcon platformIcon(Platform p)
 {
 	switch (p) {
@@ -93,48 +144,317 @@ QIcon platformIcon(Platform p)
 	return QIcon(QStringLiteral(":/blufox/icons/custom.svg"));
 }
 
+QPixmap foxMark(int px, qreal dpr)
+{
+	static const QPixmap source(QStringLiteral(":/blufox/icons/fox.png"));
+	QPixmap out = source.scaled(QSize(px, px) * dpr, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+	out.setDevicePixelRatio(dpr);
+	return out;
+}
+
 QIcon logoIcon()
 {
-	return QIcon(QStringLiteral(":/blufox/icons/blufox.svg"));
+	return QIcon(QStringLiteral(":/blufox/icons/fox.png"));
 }
 
-void makePrimary(QPushButton *button, const ThemeColors &c)
+QPixmap lineIcon(const QString &name, const QColor &color, int px, qreal dpr)
 {
-	button->setObjectName(QStringLiteral("blufoxPrimary"));
-	const QColor hover = c.ember.lighter(110);
-	button->setStyleSheet(
-		QStringLiteral(
-			"QPushButton#blufoxPrimary { background-color: %1; color: %2; border: 1px solid %1;"
-			" border-radius: 4px; padding: 6px 14px; font-weight: 600; }"
-			"QPushButton#blufoxPrimary:hover { background-color: %3; }"
-			"QPushButton#blufoxPrimary:focus { border: 2px solid %4; }"
-			"QPushButton#blufoxPrimary:disabled { background-color: %5; color: %6; border-color: %5; }")
-			.arg(c.ember.name(), c.onEmber.name(), hover.name(), c.text.name(), c.border.name(),
-			     c.muted.name()));
-	button->setDefault(true);
-	button->setFocusPolicy(Qt::StrongFocus);
+	static QHash<QString, QByteArray> cache;
+	auto it = cache.find(name);
+	if (it == cache.end()) {
+		QFile f(QStringLiteral(":/blufox/icons/line-%1.svg").arg(name));
+		it = cache.insert(name, f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray());
+	}
+	const int device = qMax(1, qRound(px * dpr));
+	QByteArray svg = it.value();
+	svg.replace("currentColor", color.name().toLatin1());
+	svg.replace("width=\"24\" height=\"24\"", QStringLiteral("width=\"%1\" height=\"%1\"").arg(device).toLatin1());
+	QPixmap pixmap;
+	// Rendered by Qt's SVG image plugin, which OBS ships; no extra library.
+	if (!pixmap.loadFromData(svg, "SVG")) {
+		pixmap = QPixmap(device, device);
+		pixmap.fill(Qt::transparent);
+	}
+	pixmap.setDevicePixelRatio(dpr);
+	return pixmap;
 }
 
-void makePlain(QPushButton *button)
+QIcon lineIconSet(const QString &name, const QColor &color, const QColor &disabled)
 {
-	button->setObjectName(QString());
-	button->setStyleSheet(QString());
-	button->setDefault(false);
+	QIcon icon;
+	for (const int px : {16, 20, 24, 32}) {
+		for (const qreal dpr : {1.0, 2.0}) {
+			icon.addPixmap(lineIcon(name, color, px, dpr), QIcon::Normal);
+			if (disabled.isValid())
+				icon.addPixmap(lineIcon(name, disabled, px, dpr), QIcon::Disabled);
+		}
+	}
+	return icon;
 }
 
-void makeMuted(QWidget *label, const ThemeColors &c)
+namespace {
+
+// Rules shared by the dock and the dialogs. '%R' is the root object name.
+QString sharedRules()
 {
-	// A widget style sheet, because OBS themes style labels with a global
-	// style sheet that would win over a palette change.
-	label->setStyleSheet(QStringLiteral("color: %1;").arg(c.muted.name()));
+	QString s = QStringLiteral(R"(
+%R QLabel { background: transparent; }
+%R QPushButton[kind] { border-radius: 8px; padding: 0 16px; font-size: 14px; font-weight: 600; }
+%R QPushButton[kind="primary"] { background: @ember; color: @onEmber; border: 1px solid @ember; font-size: 15px; font-weight: 700; padding: 0 22px; }
+%R QPushButton[kind="primary"]:hover { background: @emberHover; border-color: @emberHover; }
+%R QPushButton[kind="primary"]:pressed { background: @emberPressed; border-color: @emberPressed; }
+%R QPushButton[kind="primary"]:disabled { background: @base; color: @t3; border: 1px solid @line; }
+%R QPushButton[kind="secondary"] { background: @button; color: @t; border: 1px solid @buttonBorder; }
+%R QPushButton[kind="secondary"]:hover { background: @raisedButton; }
+%R QPushButton[kind="secondary"]:pressed { background: @base; }
+%R QPushButton[kind="quiet"] { background: transparent; color: @t2; border: 1px solid transparent; padding: 0 12px; }
+%R QPushButton[kind="quiet"]:hover { background: @raised; color: @t; }
+%R QPushButton[kind="quiet"][tone="text"] { color: @t; }
+%R QPushButton[kind="quiet"][tone="bad"] { color: @bad; }
+%R QPushButton[kind="quiet"][tone="ember"] { color: @emberText; }
+%R QPushButton[kind="danger"] { background: @danger; color: @onDanger; border: 1px solid @danger; font-size: 15px; font-weight: 700; }
+%R QPushButton[kind="danger"][h="34"] { font-size: 14px; }
+%R QPushButton[kind="danger"]:hover { background: @dangerHover; }
+%R QPushButton[kind="end"] { background: transparent; color: @bad; border: 2px solid @bad; font-size: 15px; font-weight: 700; }
+%R QPushButton[kind="end"]:hover { background: @badTint; }
+%R QPushButton[kind="clipped"] { background: @okTint; color: @ok; border: 1px solid @ok; font-weight: 700; }
+%R QPushButton[kind="link"] { background: transparent; border: 0; padding: 0; color: @emberText; font-size: 14px; font-weight: 600; text-decoration: underline; text-align: left; }
+%R QPushButton[h="48"] { min-height: 46px; max-height: 48px; }
+%R QPushButton[h="46"] { min-height: 42px; }
+%R QPushButton[h="44"] { min-height: 40px; }
+%R QPushButton[h="42"] { min-height: 38px; }
+%R QPushButton[h="40"] { min-height: 36px; }
+%R QPushButton[h="38"] { min-height: 34px; }
+%R QPushButton[h="36"] { min-height: 32px; }
+%R QPushButton[h="34"] { min-height: 30px; padding: 0 14px; }
+%R QPushButton[h="32"] { min-height: 28px; padding: 0 12px; font-size: 14px; }
+%R QPushButton[kind]:focus { border: 2px solid @focus; }
+%R QPushButton[kind="link"]:focus { border: 0; background: @raised; }
+%R QToolButton:focus { border: 2px solid @focus; }
+
+%R QFrame#platformList, %R QFrame#card, %R QFrame#detailsPanel, %R QFrame#groupBody, %R QFrame#advBody { background: @base; border-radius: 10px; border: 0; }
+%R QFrame#platformRow { background: transparent; border: 0; border-bottom: 1px solid @line; }
+%R QFrame#platformRow[last="true"] { border-bottom: 0; }
+%R QFrame#platformRow[confirm="true"] { background: @badTint; }
+%R QLabel#platformName { font-size: 15px; font-weight: 600; color: @t; }
+%R QLabel#platformSub { font-size: 13px; color: @t3; }
+%R QLabel#platformSub[tone="warn"] { color: @warn; font-weight: 600; }
+%R QLabel#platformSub[tone="bad"] { color: @bad; font-weight: 600; }
+%R QLabel#statusWord { font-size: 14px; font-weight: 700; }
+%R QLabel#statusWord[tone="ok"] { color: @ok; }
+%R QLabel#statusWord[tone="warn"] { color: @warn; }
+%R QLabel#statusWord[tone="bad"] { color: @bad; }
+%R QLabel#statusWord[tone="idle"] { color: @t3; }
+%R QLabel#switchLabel { font-size: 13px; color: @t2; }
+
+%R QFrame#notice { border-radius: 10px; }
+%R QFrame#notice[kind="warn"] { background: @warnTint; border: 1px solid @warn; }
+%R QFrame#notice[kind="info"] { background: @infoTint; border: 1px solid @info; }
+%R QFrame#notice[kind="ok"] { background: @okTint; border: 1px solid @ok; }
+%R QLabel#noticeTitle { font-size: 15px; font-weight: 700; color: @t; }
+%R QLabel#noticeText { font-size: 13px; color: @t2; }
+
+%R QToolButton#disclosure { background: transparent; border: 0; color: @t2; font-size: 14px; font-weight: 600; padding: 0 4px; min-height: 36px; text-align: left; }
+%R QToolButton#disclosure:hover { color: @t; }
+%R QLabel#detailKey { font-size: 13px; color: @t2; }
+%R QLabel#detailValue { font-size: 13px; font-weight: 600; color: @t; }
+%R QProgressBar#meter { background: @line; border: 0; border-radius: 3px; max-height: 6px; min-height: 6px; }
+%R QProgressBar#meter::chunk { background: @ok; border-radius: 3px; }
+%R QProgressBar#meter[tone="ember"] { max-height: 8px; min-height: 8px; border-radius: 4px; }
+%R QProgressBar#meter[tone="ember"]::chunk { background: @ember; border-radius: 4px; }
+%R QProgressBar#meter[tone="warn"]::chunk { background: @warn; }
+%R QLabel#muted { color: @t3; font-size: 13px; }
+%R QLabel#body { color: @t2; font-size: 13px; }
+%R QLabel#cardTitle { font-size: 15px; font-weight: 700; color: @t; }
+)");
+	return s;
+}
+
+QString fill(QString s, const ThemeColors &c, const QString &root)
+{
+	s.replace(QStringLiteral("%R"), root);
+	const QList<QPair<QString, QString>> tokens = {
+		{QStringLiteral("@emberHover"), c.ember.lighter(108).name()},
+		{QStringLiteral("@emberPressed"), c.ember.darker(112).name()},
+		{QStringLiteral("@emberText"), c.emberText.name()},
+		{QStringLiteral("@ember"), c.ember.name()},
+		{QStringLiteral("@onEmber"), c.onEmber.name()},
+		{QStringLiteral("@raisedButton"), (c.dark ? c.button.lighter(118) : c.button.darker(106)).name()},
+		{QStringLiteral("@buttonBorder"), c.buttonBorder.name()},
+		{QStringLiteral("@button"), c.button.name()},
+		{QStringLiteral("@raised"), c.raised.name()},
+		{QStringLiteral("@base"), c.base.name()},
+		{QStringLiteral("@line"), c.line.name()},
+		{QStringLiteral("@field"), c.field.name()},
+		{QStringLiteral("@menu"), c.menu.name()},
+		{QStringLiteral("@bg"), c.background.name()},
+		{QStringLiteral("@footer"), (c.dark ? c.background.darker(112) : c.background.darker(103)).name()},
+		{QStringLiteral("@t3"), c.text3.name()},
+		{QStringLiteral("@t2"), c.text2.name()},
+		{QStringLiteral("@t"), c.text.name()},
+		{QStringLiteral("@focus"), c.focus.name()},
+		{QStringLiteral("@okTint"), rgba(c.ok, 0.12)},
+		{QStringLiteral("@warnTint"), rgba(c.warn, 0.10)},
+		{QStringLiteral("@infoTint"), rgba(c.info, 0.10)},
+		{QStringLiteral("@badTint"), rgba(c.bad, 0.10)},
+		{QStringLiteral("@ok"), c.ok.name()},
+		{QStringLiteral("@warn"), c.warn.name()},
+		{QStringLiteral("@bad"), c.bad.name()},
+		{QStringLiteral("@info"), c.info.name()},
+		{QStringLiteral("@dangerHover"), c.danger.lighter(110).name()},
+		{QStringLiteral("@danger"), c.danger.name()},
+		{QStringLiteral("@onDanger"), c.onDanger.name()},
+		{QStringLiteral("@liveMore"), QStringLiteral("rgba(255,255,255,0.12)")},
+		{QStringLiteral("@liveSub"), c.liveSub.name()},
+		{QStringLiteral("@live"), c.live.name()},
+		{QStringLiteral("@onLive"), c.onLive.name()},
+		{QStringLiteral("@scrim"),
+		 c.dark ? QStringLiteral("rgba(10,11,15,0.72)") : QStringLiteral("rgba(20,22,28,0.45)")},
+	};
+	for (const auto &t : tokens)
+		s.replace(t.first, t.second);
+	return s;
+}
+
+} // namespace
+
+QString dockStyleSheet(const ThemeColors &c)
+{
+	QString s = sharedRules() + QStringLiteral(R"(
+%R { background: @bg; }
+%R QScrollArea, %R QScrollArea > QWidget > QWidget#scrollContent { background: transparent; border: 0; }
+%R QFrame#statusBand { background: @base; border: 0; }
+%R QFrame#statusBand[live="true"] { background: @live; }
+%R QLabel#bandTop { font-size: 13px; font-weight: 600; color: @t2; }
+%R QFrame#statusBand[live="true"] QLabel#bandTop { color: @onLive; font-weight: 700; }
+%R QLabel#bandRight { font-size: 13px; font-weight: 600; color: @t2; }
+%R QFrame#statusBand[live="true"] QLabel#bandRight { color: @onLive; }
+%R QLabel#bigState { font-size: 30px; font-weight: 700; color: @t; }
+%R QFrame#statusBand[live="true"] QLabel#bigState { color: @onLive; }
+%R QLabel#bandSub { font-size: 13px; color: @t2; }
+%R QFrame#statusBand[live="true"] QLabel#bandSub { color: @liveSub; }
+%R QToolButton#more { background: transparent; border: 0; border-radius: 8px; min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px; }
+%R QToolButton#more::menu-indicator { image: none; width: 0; }
+%R QToolButton#more:hover { background: @raised; }
+%R QFrame#statusBand[live="true"] QToolButton#more { background: @liveMore; }
+%R QToolButton#more:focus { border: 2px solid @focus; }
+%R QFrame#statusBand[live="true"] QToolButton#more:focus { border: 2px solid @onLive; }
+
+%R QFrame#tabs { border: 0; border-bottom: 1px solid @line; }
+%R QPushButton#tab { background: transparent; border: 0; border-bottom: 2px solid transparent; color: @t3; font-size: 14px; font-weight: 600; min-height: 38px; }
+%R QPushButton#tab:checked { color: @t; font-weight: 700; border-bottom: 2px solid @ember; }
+%R QPushButton#tab:hover { color: @t; }
+%R QPushButton#tab:focus { background: @raised; }
+%R QLabel#badge { background: @raised; color: @t; border-radius: 10px; font-size: 12px; font-weight: 700; min-width: 22px; max-height: 20px; min-height: 20px; padding: 0 6px; }
+
+%R QPushButton#connectLine { background: transparent; border: 1px dashed @buttonBorder; border-radius: 8px; min-height: 44px; text-align: left; padding: 0; }
+%R QPushButton#connectLine:hover { background: @base; }
+%R QPushButton#connectLine:focus { border: 2px solid @focus; }
+%R QLabel#connectTitle { font-size: 14px; font-weight: 600; color: @t; }
+
+%R QWidget#scrim { background: @scrim; }
+%R QFrame#sheet { background: @menu; border: 1px solid @buttonBorder; border-radius: 12px; }
+%R QLabel#sheetTitle { font-size: 18px; font-weight: 700; color: @t; }
+%R QLabel#sheetText { font-size: 14px; color: @t2; }
+
+%R QLabel#chatNote { font-size: 13px; color: @t3; border: 0; border-bottom: 1px solid @line; padding: 10px 14px; }
+%R QFrame#chatHead { border: 0; border-bottom: 1px solid @line; }
+%R QLabel#chatHeadTitle { font-size: 15px; font-weight: 700; color: @t; }
+%R QLabel#chatHeadNote { font-size: 13px; color: @t3; }
+%R QTextBrowser#chatList { background: transparent; border: 0; color: @t; font-size: 14px; }
+%R QPushButton#newPill { background: @raised; color: @t; border: 1px solid @buttonBorder; border-radius: 18px; min-height: 34px; padding: 0 14px; font-size: 14px; font-weight: 600; }
+%R QPushButton#newPill:focus { border: 2px solid @focus; }
+%R QLabel#emptyTitle { font-size: 16px; font-weight: 700; color: @t; }
+%R QLabel#emptyTitleLarge { font-size: 17px; font-weight: 700; color: @t; }
+%R QLabel#emptyText { font-size: 14px; color: @t2; }
+%R QFrame#wideColumn { border: 0; border-right: 1px solid @line; }
+%R QLabel#feedback { font-size: 13px; color: @t2; }
+)");
+	return fill(s, c, QStringLiteral("#blufoxLiveDock"));
+}
+
+QString dialogStyleSheet(const ThemeColors &c, const QString &rootName)
+{
+	QString s = sharedRules() + QStringLiteral(R"(
+%R { background: @bg; }
+%R QFrame#footer { background: @footer; border: 0; border-top: 1px solid @line; }
+%R QLabel#h1 { font-size: 22px; font-weight: 700; color: @t; }
+%R QLabel#h2 { font-size: 17px; font-weight: 700; color: @t; }
+%R QLabel#p { font-size: 15px; color: @t2; }
+%R QLabel#pStrong { font-size: 15px; color: @t; }
+%R QLabel#note { font-size: 14px; color: @t3; }
+%R QLabel#subName { font-size: 13px; color: @t3; }
+%R QFrame#stepBar { background: @line; border-radius: 2px; min-height: 4px; max-height: 4px; }
+%R QFrame#stepBar[state="done"], %R QFrame#stepBar[state="now"] { background: @ember; }
+%R QLabel#stepLabel { font-size: 13px; font-weight: 600; color: @t3; }
+%R QLabel#stepLabel[state="done"] { color: @t2; }
+%R QLabel#stepLabel[state="now"] { color: @t; font-weight: 700; }
+
+%R QLabel#fieldLabel { font-size: 14px; font-weight: 600; color: @t; }
+%R QLabel#fieldError { font-size: 13px; font-weight: 500; color: @bad; }
+%R QLabel#fieldHint { font-size: 13px; color: @t3; }
+%R QFrame#field { background: @field; border: 1.5px solid @buttonBorder; border-radius: 8px; min-height: 44px; }
+%R QFrame#field[invalid="true"] { border-color: @bad; }
+%R QFrame#field[focused="true"] { border-color: @focus; }
+%R QFrame#field QLineEdit { background: transparent; border: 0; color: @t; font-size: 15px; padding: 0; selection-background-color: @ember; selection-color: @onEmber; }
+%R QFrame#field QLineEdit[mono="true"] { font-family: Consolas, "JetBrains Mono", "DejaVu Sans Mono", monospace; font-size: 14px; }
+%R QFrame#field QLabel#keyDots { color: @t; font-size: 15px; }
+%R QComboBox#combo { background: @button; color: @t; border: 1px solid @buttonBorder; border-radius: 8px; min-height: 42px; padding: 0 12px; font-size: 15px; }
+%R QComboBox#combo:focus { border: 2px solid @focus; }
+%R QComboBox#combo QAbstractItemView { background: @menu; color: @t; border: 1px solid @buttonBorder; selection-background-color: @raised; }
+%R QSpinBox#combo { background: @button; color: @t; border: 1px solid @buttonBorder; border-radius: 8px; min-height: 42px; padding: 0 12px; font-size: 15px; }
+
+%R QPushButton#platformTile { background: @base; border: 1px solid @buttonBorder; border-radius: 12px; min-height: 76px; text-align: left; padding: 0; }
+%R QPushButton#platformTile:checked { border: 2px solid @ember; }
+%R QPushButton#platformTile:focus { border: 2px solid @focus; }
+%R QPushButton#platformTile:checked:focus { border: 2px solid @focus; }
+%R QLabel#tileName { font-size: 17px; font-weight: 700; color: @t; }
+%R QLabel#tileSub { font-size: 13px; color: @t3; }
+%R QFrame#chip { background: @base; border-radius: 8px; min-height: 36px; }
+%R QLabel#chipName { font-size: 14px; font-weight: 600; color: @t; }
+%R QLabel#chipQuality { font-size: 14px; color: @t3; }
+%R QLabel#code { background: @base; border-radius: 12px; color: @t; min-height: 84px; }
+%R QFrame#groupHead { border: 0; }
+%R QLabel#groupTitle { font-size: 17px; font-weight: 700; color: @t; }
+%R QLabel#keysNote { font-size: 13px; color: @t3; }
+%R QCheckBox#plainCheck { color: @t; font-size: 14px; spacing: 8px; }
+)");
+	return fill(s, c, QStringLiteral("#") + rootName);
+}
+
+QString menuStyleSheet(const ThemeColors &c)
+{
+	return fill(QStringLiteral(R"(
+QMenu { background: @menu; border: 1px solid @buttonBorder; border-radius: 8px; padding: 5px 0; color: @t; font-size: 14px; }
+QMenu::item { min-height: 36px; padding: 0 16px 0 12px; background: transparent; }
+QMenu::item:selected { background: @raised; }
+QMenu::icon { padding-left: 12px; }
+QMenu::separator { height: 1px; background: @line; margin: 4px 0; }
+)"),
+		    c, QString());
+}
+
+bool reducedMotion()
+{
+#ifdef _WIN32
+	BOOL animations = TRUE;
+	if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0))
+		return !animations;
+#endif
+	return qEnvironmentVariableIsSet("BLUFOX_REDUCED_MOTION");
+}
+
+void repolish(QWidget *w)
+{
+	w->style()->unpolish(w);
+	w->style()->polish(w);
+	w->update();
 }
 
 void describe(QWidget *w, const QString &name, const QString &tooltip)
 {
 	w->setAccessibleName(name);
 	w->setToolTip(tooltip.isEmpty() ? name : tooltip);
-	if (qobject_cast<QPushButton *>(w))
-		w->setFocusPolicy(Qt::StrongFocus);
 }
 
 } // namespace blufox

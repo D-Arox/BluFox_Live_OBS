@@ -45,6 +45,17 @@ struct ConfigData {
 	qint64 lastUpdateCheck = 0;
 	QString lastSeenTag;
 	bool dockChatOpen = true; // the dock's chat section is open (dock only, never on stream)
+	// Beta updates (pre-releases): -1 not chosen yet (then on only when the
+	// running version is a pre-release), 0 off, 1 on.
+	int betaUpdates = -1;
+	// Go live starts OBS's own stream too (the OBS stream row's switch).
+	bool mainWithGoLive = true;
+	bool dockDetailsOpen = false;
+	// "Not now" on the Twitch quality note: the settings it was dismissed
+	// for. The note comes back when they change.
+	QString twitchNoteDismissed;
+	// After an in-plugin update, the installer opens OBS again.
+	bool reopenObsAfterUpdate = true;
 };
 
 QByteArray serializeConfig(const ConfigData &data);

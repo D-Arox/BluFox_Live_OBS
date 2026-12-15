@@ -41,13 +41,18 @@ int main()
 	CHECK(feed.apply({line("1", 40, ChatPlatform::YouTube)}, {}));
 	CHECK_EQ(feed.lines().size(), 5u);
 
-	// A moderator deleted a line: it goes, on its platform only
+	// A moderator deleted a line: it keeps its place, marked deleted, with
+	// its name and text gone; on its platform only
 	CHECK(feed.apply({}, {{ChatPlatform::Twitch, "1"}}));
-	CHECK_EQ(order(feed), std::string("y:a,t:3,t:2,y:1"));
+	CHECK_EQ(order(feed), std::string("t:1,y:a,t:3,t:2,y:1"));
+	CHECK(feed.lines().front().deleted);
+	CHECK(feed.lines().front().text.empty() && feed.lines().front().name.empty());
+	CHECK(!feed.lines().back().deleted);                   // y:1 has the same id on YouTube
+	CHECK(!feed.apply({}, {{ChatPlatform::Twitch, "1"}})); // already marked
 	CHECK(!feed.apply({}, {{ChatPlatform::YouTube, "missing"}}));
 	// ... and a line removed in the same page is never added
 	CHECK(!feed.apply({line("9", 50)}, {{ChatPlatform::Twitch, "9"}}));
-	CHECK_EQ(feed.lines().size(), 4u);
+	CHECK_EQ(feed.lines().size(), 5u);
 	CHECK(!feed.apply({line("", 60)}, {}));
 
 	// At most kChatMaxLines, the oldest go

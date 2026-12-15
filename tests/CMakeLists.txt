@@ -18,8 +18,10 @@ add_library(
   ${CORE_DIR}/platforms.cpp
   ${CORE_DIR}/presets.cpp
   ${CORE_DIR}/quality.cpp
+  ${CORE_DIR}/sha256.cpp
   ${CORE_DIR}/speedtest.cpp
   ${CORE_DIR}/status.cpp
+  ${CORE_DIR}/update.cpp
   ${CORE_DIR}/url.cpp
   ${CORE_DIR}/version.cpp
 )
@@ -47,6 +49,7 @@ set(
   test_chat_feed
   test_avatar
   test_speedtest
+  test_update
 )
 foreach(_test IN LISTS _tests)
   add_executable(${_test} ${_test}.cpp)

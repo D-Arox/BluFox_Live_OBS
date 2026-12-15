@@ -26,6 +26,9 @@ struct ChatLine {
 	std::string color; // "#rrggbb" or empty
 	std::string text;
 	bool bot = false; // posted by BluFox's own bot
+	// A moderator deleted it: the list keeps its place and says so, with the
+	// name and the text gone.
+	bool deleted = false;
 };
 
 struct ChatRemoval {
@@ -41,8 +44,9 @@ constexpr size_t kChatMaxTextBytes = 2400;
 // The lines the dock shows, oldest first, at most kChatMaxLines.
 class ChatFeed {
 public:
-	// Adds new lines (ids already shown are skipped), takes removed lines away
-	// and keeps the newest kChatMaxLines. True when anything changed.
+	// Adds new lines (ids already shown are skipped), marks removed lines as
+	// deleted (their name and text are dropped) and keeps the newest
+	// kChatMaxLines. True when anything changed.
 	bool apply(const std::vector<ChatLine> &lines, const std::vector<ChatRemoval> &removed);
 	void clear() { lines_.clear(); }
 	const std::deque<ChatLine> &lines() const { return lines_; }
