@@ -5,6 +5,7 @@
 #include <QFocusEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QResizeEvent>
 #include <QFontMetrics>
 #include <QImage>
 #include <QLinearGradient>
@@ -22,6 +23,7 @@ QPushButton *makeButton(const QString &text, const char *kind, int h, QWidget *p
 	b->setFocusPolicy(Qt::StrongFocus);
 	b->setCursor(Qt::PointingHandCursor);
 	b->setAutoDefault(false);
+	keyboardFocusRing(b);
 	if (!icon.isEmpty())
 		b->setProperty("iconName", icon);
 	b->setAccessibleName(text);
@@ -89,6 +91,62 @@ void KeyboardFocus::focusIn(const QWidget *w, const QFocusEvent *e)
 		on_ = w->window() && w->window()->testAttribute(Qt::WA_KeyboardFocusChange);
 		break;
 	}
+}
+
+namespace {
+
+class KeyboardFocusRing : public QObject {
+public:
+	explicit KeyboardFocusRing(QWidget *w) : QObject(w), w_(w) {}
+
+protected:
+	bool eventFilter(QObject *o, QEvent *e) override
+	{
+		if (o != w_)
+			return false;
+		switch (e->type()) {
+		case QEvent::FocusIn:
+			keyFocus_.focusIn(w_, static_cast<QFocusEvent *>(e));
+			sync();
+			break;
+		case QEvent::FocusOut:
+			sync();
+			break;
+		case QEvent::KeyPress:
+			keyFocus_.keyPressed();
+			sync();
+			break;
+		case QEvent::MouseButtonPress:
+		case QEvent::MouseButtonDblClick:
+			keyFocus_.mousePressed();
+			sync();
+			break;
+		default:
+			break;
+		}
+		return false;
+	}
+
+private:
+	void sync()
+	{
+		const bool ring = keyFocus_.shows(w_);
+		if (w_->property("keyFocus").toBool() == ring)
+			return;
+		w_->setProperty("keyFocus", ring);
+		repolish(w_);
+	}
+
+	QWidget *w_;
+	KeyboardFocus keyFocus_;
+};
+
+} // namespace
+
+void keyboardFocusRing(QWidget *w)
+{
+	w->setProperty("keyFocus", false);
+	w->installEventFilter(new KeyboardFocusRing(w));
 }
 
 // ---------------------------------------------------------------------------
@@ -378,6 +436,9 @@ Notice::Notice(QWidget *parent) : QFrame(parent)
 	extra_->hide();
 	outer->addWidget(extra_);
 	actionsHost_ = new QWidget(this);
+	// The buttons never make the notice wider than its column: when they
+	// don't fit side by side they stack (fitActions).
+	actionsHost_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 	actions_ = new QHBoxLayout(actionsHost_);
 	actions_->setContentsMargins(0, 0, 0, 0);
 	actions_->setSpacing(6);
@@ -405,6 +466,46 @@ void Notice::set(const char *kind, const QString &title, const QString &text, co
 void Notice::clearActions()
 {
 	clearLayout(actions_);
+}
+
+bool Notice::event(QEvent *e)
+{
+	if (e->type() == QEvent::LayoutRequest)
+		fitActions();
+	return QFrame::event(e);
+}
+
+void Notice::resizeEvent(QResizeEvent *e)
+{
+	QFrame::resizeEvent(e);
+	fitActions();
+}
+
+void Notice::fitActions()
+{
+	int need = 0;
+	int count = 0;
+	for (int i = 0; i < actions_->count(); ++i) {
+		QWidget *w = actions_->itemAt(i)->widget();
+		if (!w || w->isHidden())
+			continue;
+		need += w->sizeHint().width();
+		++count;
+	}
+	need += actions_->spacing() * qMax(0, count - 1);
+	const QMargins m = layout()->contentsMargins();
+	const int room = contentsRect().width() - m.left() - m.right();
+	const bool stack = count > 1 && need > room;
+	const QBoxLayout::Direction dir = stack ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
+	if (actions_->direction() != dir)
+		actions_->setDirection(dir);
+	// Stacked buttons keep their own width, on the left.
+	const Qt::Alignment align = stack ? Qt::AlignLeft : Qt::Alignment();
+	for (int i = 0; i < actions_->count(); ++i) {
+		QLayoutItem *item = actions_->itemAt(i);
+		if (item->widget() && item->alignment() != align)
+			actions_->setAlignment(item->widget(), align);
+	}
 }
 
 // ---------------------------------------------------------------------------

@@ -45,6 +45,7 @@ protected:
 	void hideEvent(QHideEvent *event) override;
 	void resizeEvent(QResizeEvent *event) override;
 	void keyPressEvent(QKeyEvent *event) override;
+	bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
 	struct Row {
@@ -65,6 +66,9 @@ private:
 	void refreshLayoutCard(bool live);
 	void refreshDetails(const QVector<OutputStatus> &statuses);
 	void refreshLayout();
+	void queuePin();
+	void updatePin();
+	int bandBottom() const;
 	void updateChatPolling();
 	Row &rowFor(const QString &key);
 	void goLive();
@@ -88,6 +92,7 @@ private:
 	bool dockVisible_ = false;
 	bool tokenRejected_ = false;
 	QString twitchNoteKey_;
+	QualityNoteDismissal aboveDismissed_;
 	bool updateNoteHidden_ = false;
 
 	// tabs
@@ -97,7 +102,7 @@ private:
 	QLabel *badge_;
 	QWidget *body_;
 	QFrame *streamColumn_;
-	QWidget *streamPage_;
+	QWidget *streamPage_ = nullptr;
 	ChatPanel *chat_;
 
 	// band
@@ -113,8 +118,15 @@ private:
 	QLabel *bandSub_;
 	QTimer clock_;
 
-	// middle
+	// The whole column scrolls as one; the action buttons stay in the flow
+	// right under the list and are pinned below it only when it doesn't fit.
 	QScrollArea *scroll_;
+	QWidget *flow_;
+	QVBoxLayout *flowLayout_;
+	QFrame *pinBar_;
+	QVBoxLayout *pinLayout_;
+	bool pinned_ = false;
+	bool pinQueued_ = false;
 	QVBoxLayout *noticeLayout_;
 	Notice *notice_;
 	QString noticeKey_;
@@ -131,14 +143,15 @@ private:
 	QLabel *emptyTitle_;
 	QLabel *emptyText_;
 
-	// bottom
-	QWidget *bottom_;
+	// actions
+	QWidget *actionBar_;
 	QPushButton *goLive_;
 	QPushButton *addPlatform_;
 	QPushButton *connectLine_;
 	QLabel *connectFox_;
 	QLabel *connectChevron_;
 	QWidget *liveActions_;
+	QWidget *liveExtras_;
 	QPushButton *clip_;
 	QPushButton *marker_;
 	QPushButton *end_;

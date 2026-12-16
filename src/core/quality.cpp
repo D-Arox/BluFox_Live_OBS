@@ -363,4 +363,23 @@ bool twitchMainAboveGuidelines(const VideoSettings &main, bool enhancedBroadcast
 	return main.height > twitch.maxHeight || main.fps > twitch.maxFps;
 }
 
+void QualityNoteDismissal::dismiss(const VideoSettings &v)
+{
+	height_ = v.height > 0 ? v.height : 0;
+	fps_ = v.height > 0 ? v.fps : 0;
+}
+
+bool QualityNoteDismissal::hides(const VideoSettings &current)
+{
+	if (height_ <= 0)
+		return false;
+	if (current.height <= 0)
+		return true;
+	if (current.height == height_ && current.fps == fps_)
+		return true;
+	height_ = 0;
+	fps_ = 0;
+	return false;
+}
+
 } // namespace blufox
