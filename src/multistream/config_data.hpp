@@ -59,6 +59,14 @@ struct ConfigData {
 	QString twitchNoteDismissed;
 	// After an in-plugin update, the installer opens OBS again.
 	bool reopenObsAfterUpdate = true;
+	// "Build my scenes": the scene collection it made (empty: none yet), the
+	// layout version from BluFox applied there, the one "Not now" was pressed
+	// for, and the newest overlay change the dock already told about. No
+	// overlay links here: those live only in OBS's scene collection.
+	QString scenesCollection;
+	int scenesLayoutVersion = 0;
+	int scenesLayoutDismissed = 0;
+	QString scenesOverlaysSeen;
 };
 
 QByteArray serializeConfig(const ConfigData &data);

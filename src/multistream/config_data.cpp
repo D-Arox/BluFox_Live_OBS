@@ -99,6 +99,10 @@ QByteArray serializeConfig(const ConfigData &data)
 	root["dock_details_open"] = data.dockDetailsOpen;
 	root["twitch_note_dismissed"] = data.twitchNoteDismissed;
 	root["reopen_obs_after_update"] = data.reopenObsAfterUpdate;
+	root["scenes_collection"] = data.scenesCollection;
+	root["scenes_layout_version"] = data.scenesLayoutVersion;
+	root["scenes_layout_dismissed"] = data.scenesLayoutDismissed;
+	root["scenes_overlays_seen"] = data.scenesOverlaysSeen;
 
 	QJsonArray list;
 	for (const Destination &d : data.destinations) {
@@ -149,6 +153,10 @@ bool parseConfig(const QByteArray &json, ConfigData &out)
 	data.dockDetailsOpen = boolOr(root["dock_details_open"], false);
 	data.twitchNoteDismissed = root["twitch_note_dismissed"].toString().left(200);
 	data.reopenObsAfterUpdate = boolOr(root["reopen_obs_after_update"], true);
+	data.scenesCollection = root["scenes_collection"].toString().left(200);
+	data.scenesLayoutVersion = clampInt(root["scenes_layout_version"], 0, 0, 2147483647);
+	data.scenesLayoutDismissed = clampInt(root["scenes_layout_dismissed"], 0, 0, 2147483647);
+	data.scenesOverlaysSeen = root["scenes_overlays_seen"].toString().left(40);
 
 	const QJsonArray list = root["destinations"].toArray();
 	for (qsizetype i = 0; i < list.size(); ++i) {

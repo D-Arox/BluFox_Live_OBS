@@ -31,6 +31,11 @@ Your video goes from your PC to each platform directly; it never passes through 
   text removed. This chat is
   **only for the dock**: the plugin never puts it into a scene, a source or your stream, because Twitch doesn't allow
   other platforms' chat on the Twitch stream.
+- **Build my scenes (with BluFox Live).** Starting soon, Gameplay, Just chatting, Be right back and Ending, built in a
+  new scene collection "BluFox Live" with your camera, mic and game (picked from the devices OBS sees) and your BluFox
+  Live overlays. Your own scene collections are never edited. Later changes from BluFox come in by themselves (overlay
+  pages) or after you press Apply (a new layout), and anything you moved in OBS stays where you put it. Windows first:
+  macOS and Linux get screen capture instead of game capture. BluFox Live is open to the BluFox team only for now.
 - **Internet test.** The last setup step measures your upload with a 15-second test stream to your own Twitch server in
   Twitch's bandwidth test mode (nothing appears on your channel) and answers in a sentence ("Your internet can handle
   2 platforms at 1080p60"). No speed test website is used.
@@ -70,7 +75,8 @@ The setup links to each platform's own help page: [Twitch](https://help.twitch.t
 Stream keys and the BluFox token are kept in your system's credential store (Windows Credential Manager, macOS
 Keychain, Secret Service on Linux), never in a file. The plugin talks only to the platforms you add and, when you are
 signed in, to `*.blufox-studio.com` over HTTPS, plus Twitch's image server `static-cdn.jtvnw.net` for your channel's
-profile picture (without your BluFox token). No analytics, no tracking. Details: [SECURITY.md](SECURITY.md) and
+profile picture (without your BluFox token). BluFox Live overlay links (they carry a personal key) are kept only
+inside OBS's own scene collection, as browser source URLs, and are never logged. No analytics, no tracking. Details: [SECURITY.md](SECURITY.md) and
 [docs/API.md](docs/API.md).
 
 ## Code signing

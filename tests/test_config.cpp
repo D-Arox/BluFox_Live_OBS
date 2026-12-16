@@ -23,6 +23,10 @@ int main()
 	data.dockDetailsOpen = true;
 	data.twitchNoteDismissed = QStringLiteral("1440p60/1080p60");
 	data.reopenObsAfterUpdate = false;
+	data.scenesCollection = QStringLiteral("BluFox Live 2");
+	data.scenesLayoutVersion = 7;
+	data.scenesLayoutDismissed = 8;
+	data.scenesOverlaysSeen = QStringLiteral("2026-12-11T09:00:00.000Z");
 
 	Destination yt;
 	yt.id = QStringLiteral("a1");
@@ -71,6 +75,10 @@ int main()
 		CHECK(back.dockDetailsOpen);
 		CHECK(back.twitchNoteDismissed == QStringLiteral("1440p60/1080p60"));
 		CHECK(!back.reopenObsAfterUpdate);
+		CHECK(back.scenesCollection == QStringLiteral("BluFox Live 2"));
+		CHECK_EQ(back.scenesLayoutVersion, 7);
+		CHECK_EQ(back.scenesLayoutDismissed, 8);
+		CHECK(back.scenesOverlaysSeen == QStringLiteral("2026-12-11T09:00:00.000Z"));
 		CHECK_EQ(back.destinations.size(), 3);
 		if (back.destinations.size() == 3) {
 			const Destination &a = back.destinations[0];
@@ -134,6 +142,8 @@ int main()
 		CHECK(out.mainWithGoLive);            // missing: Go live starts OBS's own stream
 		CHECK(!out.dockDetailsOpen);
 		CHECK(out.reopenObsAfterUpdate);
+		CHECK(out.scenesCollection.isEmpty()); // missing: no scenes built yet
+		CHECK_EQ(out.scenesLayoutVersion, 0);
 		CHECK(!out.uploadAtLeast); // missing: the figure is taken as the line's limit
 		if (!out.destinations.isEmpty()) {
 			const Destination &d = out.destinations[0];

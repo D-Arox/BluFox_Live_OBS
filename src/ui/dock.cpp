@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "dock.hpp"
 #include "i18n.hpp"
+#include "scene_builder.hpp"
+#include "scene_thumb.hpp"
 #include "settings_dialog.hpp"
 #include "widgets.hpp"
 #include "wizard.hpp"
@@ -10,6 +12,7 @@
 #include "../net/blufox_api.hpp"
 #include "../net/update_check.hpp"
 #include "../net/updater.hpp"
+#include "../scenes/scene_sync.hpp"
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
@@ -161,6 +164,7 @@ BluFoxDock::BluFoxDock(QWidget *parent) : QWidget(parent)
 
 	BluFoxApi &api = BluFoxApi::instance();
 	connect(&api, &BluFoxApi::summaryUpdated, this, &BluFoxDock::refresh);
+	connect(&SceneSync::instance(), &SceneSync::changed, this, &BluFoxDock::refresh);
 	connect(&api, &BluFoxApi::avatarUpdated, this, &BluFoxDock::refresh);
 	connect(&api, &BluFoxApi::signedInChanged, this, [this](bool signedIn) {
 		if (signedIn)
@@ -277,6 +281,41 @@ QWidget *BluFoxDock::buildStreamPage()
 	notice_ = new Notice(content);
 	notice_->hide();
 	noticeLayout_->addWidget(notice_);
+	// "New layout from BluFox": a layout sent from the web, applied only on a yes.
+	layoutCard_ = new QFrame(content);
+	layoutCard_->setObjectName(QStringLiteral("layoutCard"));
+	layoutCard_->setAccessibleName(T("Scenes.New.Title"));
+	auto *lc = new QVBoxLayout(layoutCard_);
+	lc->setContentsMargins(14, 14, 14, 14);
+	lc->setSpacing(12);
+	auto *lcHead = new QHBoxLayout();
+	lcHead->setSpacing(10);
+	layoutFox_ = new QLabel(layoutCard_);
+	layoutFox_->setFixedSize(26, 26);
+	lcHead->addWidget(layoutFox_);
+	lcHead->addWidget(makeLabel(T("Scenes.New.Title"), "layoutTitle", layoutCard_), 1);
+	lc->addLayout(lcHead);
+	layoutThumb_ = new QLabel(layoutCard_);
+	layoutThumb_->setAlignment(Qt::AlignLeft);
+	lc->addWidget(layoutThumb_);
+	layoutText_ = makeLabel(QString(), "layoutText", layoutCard_, true);
+	lc->addWidget(layoutText_);
+	auto *lcButtons = new QHBoxLayout();
+	lcButtons->setSpacing(8);
+	layoutApply_ = makeButton(T("Scenes.New.Apply"), "primary", 40, layoutCard_);
+	auto *notNow = makeButton(T("Common.NotNow"), "quiet", 40, layoutCard_);
+	setTone(notNow, "text");
+	lcButtons->addWidget(layoutApply_);
+	lcButtons->addWidget(notNow);
+	lcButtons->addStretch(1);
+	lc->addLayout(lcButtons);
+	connect(layoutApply_, &QPushButton::clicked, this, [this] {
+		SceneSync::instance().applyLayout();
+		flash(T("Scenes.New.Applied"));
+	});
+	connect(notNow, &QPushButton::clicked, this, [] { SceneSync::instance().dismissLayout(); });
+	layoutCard_->hide();
+	noticeLayout_->addWidget(layoutCard_);
 	middle->addLayout(noticeLayout_);
 
 	list_ = new QFrame(content);
@@ -448,6 +487,10 @@ void BluFoxDock::buildMenu()
 	if (!live_)
 		menu_->addAction(lineIconSet(QStringLiteral("wifi"), ic), T("Menu.TestInternet"), this,
 				 [this] { openWizard(2); });
+	// Only while BluFox Live is available to this connection; otherwise hidden.
+	if (SceneBuilderDialog::available())
+		menu_->addAction(lineIconSet(QStringLiteral("layers"), ic), T("Menu.BuildScenes"), this,
+				 [this] { SceneBuilderDialog::showBuilder(window()); });
 	menu_->addAction(lineIconSet(QStringLiteral("refresh"), ic), T("Menu.RunSetup"), this,
 			 [this] { openWizard(0); });
 	if (signedIn && summary.valid && summary.canTitle)
@@ -677,6 +720,7 @@ void BluFoxDock::refresh()
 	refreshBand(statuses, live);
 	// The notice first: the Twitch note also names the qualities in the rows.
 	refreshNotice(statuses, live);
+	refreshLayoutCard(live);
 	refreshRows(statuses, live);
 	refreshActions(statuses, live);
 	refreshDetails(statuses);
@@ -1165,6 +1209,15 @@ void BluFoxDock::refreshNotice(const QVector<OutputStatus> &statuses, bool live)
 		}
 	}
 
+	// Overlay changes from BluFox reach OBS by themselves: said once.
+	if (spec.kind.isEmpty() && SceneSync::instance().overlaysNotice() && BluFoxApi::instance().liveAvailable()) {
+		spec.kind = QStringLiteral("info");
+		spec.title = T("Scenes.Updated.Title");
+		spec.text = T("Scenes.Updated.Text");
+		spec.actions.push_back({T("Scenes.Updated.GotIt"), "quiet", "text", QString(), [] {
+						SceneSync::instance().acknowledgeOverlays();
+					}});
+	}
 	if (spec.kind.isEmpty()) {
 		noticeKey_.clear();
 		notice_->hide();
@@ -1226,6 +1279,41 @@ void BluFoxDock::refreshNotice(const QVector<OutputStatus> &statuses, bool live)
 	notice_->show();
 }
 
+void BluFoxDock::refreshLayoutCard(bool live)
+{
+	SceneSync &sync = SceneSync::instance();
+	const bool offer = !live && BluFoxApi::instance().liveAvailable() && sync.layoutOffered();
+	if (!offer) {
+		if (layoutCard_->isVisible() && layoutCard_->isAncestorOf(focusWidget()))
+			setFocus(Qt::OtherFocusReason);
+		layoutCard_->hide();
+		return;
+	}
+	const ApplyReport r = sync.offeredChanges();
+	QStringList parts;
+	for (const QString &k : r.added)
+		parts << T("Scenes.New.Added").arg(T(k));
+	for (const QString &k : r.removed)
+		parts << T("Scenes.New.Removed").arg(T(k));
+	QString text = parts.isEmpty() ? T("Scenes.New.Same") : parts.join(QStringLiteral(", "));
+	text = T("Scenes.New.Text").arg(text);
+	if (r.keptMoved > 0)
+		text += QLatin1Char(' ') + T("Scenes.New.Kept");
+	layoutText_->setText(text);
+	const qreal dpr = devicePixelRatioF();
+	layoutFox_->setPixmap(foxMark(26, dpr));
+	PlanInput in;
+	in.templates = {SceneTemplate::Gameplay};
+	in.camera = true;
+	in.overlays = planOverlays(sync.layout());
+	const PlanResult plan = planScenes(in);
+	const int w = qMax(120, layoutCard_->width() - 28);
+	if (!plan.scenes.empty())
+		layoutThumb_->setPixmap(scenePixmap(plan.scenes.front(), qMin(w, 300), dpr));
+	layoutApply_->setAccessibleDescription(text);
+	layoutCard_->show();
+}
+
 void BluFoxDock::refreshActions(const QVector<OutputStatus> &statuses, bool live)
 {
 	const Config &cfg = Config::instance();
@@ -1251,6 +1339,8 @@ void BluFoxDock::refreshActions(const QVector<OutputStatus> &statuses, bool live
 	if (live && goLive_->hasFocus())
 		setFocus(Qt::OtherFocusReason);
 	goLive_->setVisible(!live && ready > 0);
+	// While the layout card asks, its Apply is the one ember button.
+	setButtonKind(goLive_, layoutCard_->isHidden() ? "primary" : "secondary");
 	addPlatform_->setVisible(!live && noPlatforms);
 	connectLine_->setVisible(!live && !signedIn);
 	list_->setVisible(!noPlatforms || live);

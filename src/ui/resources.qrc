@@ -4,6 +4,7 @@
     <file>icons/custom.svg</file>
     <file>icons/fox.png</file>
     <file>icons/kick.svg</file>
+    <file>icons/line-cam.svg</file>
     <file>icons/line-check.svg</file>
     <file>icons/line-chevd.svg</file>
     <file>icons/line-chevl.svg</file>
@@ -14,6 +15,7 @@
     <file>icons/line-download.svg</file>
     <file>icons/line-edit.svg</file>
     <file>icons/line-ext.svg</file>
+    <file>icons/line-game.svg</file>
     <file>icons/line-gear.svg</file>
     <file>icons/line-globe.svg</file>
     <file>icons/line-help.svg</file>
@@ -21,6 +23,7 @@
     <file>icons/line-layers.svg</file>
     <file>icons/line-lock.svg</file>
     <file>icons/line-marker.svg</file>
+    <file>icons/line-mic.svg</file>
     <file>icons/line-paste.svg</file>
     <file>icons/line-plus.svg</file>
     <file>icons/line-refresh.svg</file>

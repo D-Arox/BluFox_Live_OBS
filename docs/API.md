@@ -62,6 +62,7 @@ Every call sends `Authorization: Bearer bflo_…`. A `401` on any call means the
 | `POST clip` | `clip` | no body | `200 {"ok":true,…}` | "Clip" in the dock |
 | `POST marker` | `marker` | `{}` | `200 {"ok":true,…}` | "Marker" in the dock |
 | `GET chat?after=<cursor>` | `chat:read` | nothing | see below | while the dock's chat is open and the dock is visible |
+| `GET layout` | `overlays:read` | nothing | see below | "Build my scenes", then about once a minute while its scenes exist |
 | `POST token/revoke` | – | `{}` with the token as Bearer | always `200` | "Disconnect" in Settings |
 
 `GET channel` fields the dock uses: `channel.displayName` (or `channel.login`), `live`, `startedAt`, `title`,
@@ -93,6 +94,28 @@ of Service forbid merged chat of other platforms on the Twitch stream).
   BluFox again (every other route keeps working). Other `403`: "Your role on this channel doesn't allow reading its
   chat here". Network errors, `429` and `5xx`: retried, slower each time.
 - Nothing from the chat is stored on the PC or written to the log.
+
+### `GET layout`: "Build my scenes" and "Send to OBS"
+
+The channel's BluFox Live overlays for the scene builder (BluFox Live is open to the BluFox team only; for everyone else
+the token routes answer `403 live_unavailable`, `GET channel` never succeeds, and every way into the scene builder is
+hidden).
+
+- Read: `version` (grows with every **Send to OBS** on the web; 0: never sent), `overlaysChangedAt`, `links`, and
+  `overlays[]` (`id`, `kind` = `alerts`/`goal`/`chat`/`events`/`leaderboard`, `name`, `enabled`, `url`,
+  `combinedChat`). Unknown kinds, bad ids (`[A-Za-z0-9_-]{1,40}`), repeated ids and everything past 50 overlays are
+  dropped; names are cut to 64 characters without control characters.
+- `url` is the overlay's private page. It is used only when it is `https://<…>.blufox-studio.com/o/<token>` (port 443,
+  a token of 20 to 128 letters, digits, `-` or `_`, no query but `product=live`, no fragment); anything else is dropped
+  and that overlay is left out. The link goes only into a browser source's settings inside OBS's own scene collection,
+  is never written to the plugin's settings file and never logged. Anyone with it can show the overlay; it can be
+  reset in BluFox, and the plugin then puts the new link into its browser sources by itself.
+- A chat overlay with `combinedChat: true` (it also shows YouTube chat) is never added to a scene: Twitch's Terms of
+  Service forbid other platforms' chat on the Twitch stream.
+- A `version` the plugin has not applied shows "New layout from BluFox" in the dock; nothing changes until **Apply**,
+  and Apply only touches the scenes the builder made, keeping whatever the streamer moved, resized or removed in OBS.
+- `403 {"error":"insufficient_scope"}`: the connection is older than the scene builder; it offers to connect again and
+  builds the scenes without overlays meanwhile.
 
 Errors from the action routes are shown in plain language: `409 not_live` → "Works while you are live",
 `409 twitch` / `502` → "Twitch isn't answering", other `409` → "Twitch isn't set up for this in BluFox yet",

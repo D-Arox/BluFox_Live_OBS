@@ -66,6 +66,7 @@ private:
 	void saveKeyPage();
 	void startCheck();
 	void showResult(bool measured, SpeedResult result, const QString &failKey, SpeedTestBlock block);
+	void addScenesOffer();
 	void finish();
 
 	ThemeColors colors_;

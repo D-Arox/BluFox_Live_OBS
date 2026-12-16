@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "wizard.hpp"
 #include "i18n.hpp"
+#include "scene_builder.hpp"
 
 #include "../core/quality.hpp"
 #include "../multistream/output_manager.hpp"
@@ -916,6 +917,7 @@ void SetupWizard::showResult(bool measured, SpeedResult result, const QString &f
 		addTwitchNote();
 		if (!failKey.isEmpty() || block == SpeedTestBlock::None)
 			addTestAgain(pg, resultLayout_);
+		addScenesOffer();
 		showPage(Result);
 		return;
 	}
@@ -1048,7 +1050,41 @@ void SetupWizard::showResult(bool measured, SpeedResult result, const QString &f
 	});
 	resultLayout_->addWidget(toggle);
 	resultLayout_->addWidget(body);
+	addScenesOffer();
 	showPage(Result);
+}
+
+// "No scenes yet?": offered once here, as a normal button, only while BluFox
+// Live is available to the connection (hidden for everyone else).
+void SetupWizard::addScenesOffer()
+{
+	if (connectOnly_ || !SceneBuilderDialog::available())
+		return;
+	QWidget *pg = pageWidgets_[Result];
+	auto *box = new QFrame(pg);
+	box->setObjectName(QStringLiteral("chip"));
+	auto *row = new QHBoxLayout(box);
+	row->setContentsMargins(14, 12, 14, 12);
+	row->setSpacing(12);
+	auto *fox = new QLabel(box);
+	fox->setPixmap(foxMark(30, devicePixelRatioF()));
+	fox->setFixedSize(30, 30);
+	row->addWidget(fox);
+	auto *text = new QVBoxLayout();
+	text->setSpacing(2);
+	text->addWidget(makeLabel(T("Wizard.Scenes.Title"), "pStrong", box));
+	text->addWidget(makeLabel(T("Wizard.Scenes.Text"), "note", box, true));
+	row->addLayout(text, 1);
+	auto *build = makeButton(T("Menu.BuildScenes"), "secondary", 38, box);
+	build->setIcon(lineIconSet(QStringLiteral("layers"), colors_.text));
+	describe(build, T("Menu.BuildScenes"), T("Wizard.Scenes.Tip"));
+	connect(build, &QPushButton::clicked, this, [this] {
+		QWidget *parent = parentWidget();
+		finish();
+		SceneBuilderDialog::showBuilder(parent);
+	});
+	row->addWidget(build);
+	resultLayout_->addWidget(box);
 }
 
 void SetupWizard::finish()
