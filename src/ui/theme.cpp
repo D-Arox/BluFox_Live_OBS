@@ -424,14 +424,14 @@ QString dialogStyleSheet(const ThemeColors &c, const QString &rootName)
 %R QLabel#keysNote { font-size: 13px; color: @t3; }
 %R QCheckBox#plainCheck { color: @t; font-size: 14px; spacing: 8px; }
 
-%R QPushButton#sceneTile { background: @base; border: 1px solid @buttonBorder; border-radius: 12px; padding: 0; text-align: left; min-height: 111px; }
+%R QPushButton#sceneTile { background: @base; border: 1px solid @buttonBorder; border-radius: 12px; padding: 0; text-align: left; }
 %R QPushButton#sceneTile:checked { border: 2px solid @ember; }
-%R QPushButton#sceneTile:focus { border: 2px solid @focus; }
+%R QPushButton#sceneTile[keyFocus="true"] { border: 2px solid @focus; }
 %R QLabel#tileLabel { font-size: 14px; font-weight: 600; color: @t; }
 %R QPushButton#sceneTab { background: transparent; border: 1px solid transparent; border-radius: 8px; min-height: 36px; color: @t2; font-size: 14px; font-weight: 600; padding: 0 8px; }
 %R QPushButton#sceneTab:checked { background: @raised; border-color: @buttonBorder; color: @t; }
 %R QPushButton#sceneTab:hover { color: @t; }
-%R QPushButton#sceneTab:focus { border: 2px solid @focus; }
+%R QPushButton#sceneTab[keyFocus="true"] { border: 2px solid @focus; }
 %R QLabel#devLabel { font-size: 15px; font-weight: 600; color: @t; }
 %R QLabel#buildLine { font-size: 15px; font-weight: 500; color: @t; }
 %R QLabel#buildLine[state="todo"] { color: @t3; }

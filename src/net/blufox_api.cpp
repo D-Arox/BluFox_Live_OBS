@@ -618,7 +618,9 @@ void BluFoxApi::fetchLayout(QObject *context, std::function<void(int, const QByt
 	req.maxBytes = 256 * 1024;
 	QPointer<QObject> guard(context);
 	HttpClient::instance().send(std::move(req), this, [this, guard, done](const HttpResponse &r) {
-		if (handleAuthFailure(r.status) || !guard)
+		// A rejected token still answers the caller: it waits for this.
+		handleAuthFailure(r.status);
+		if (!guard)
 			return;
 		done(r.status, QByteArray::fromStdString(r.body));
 	});

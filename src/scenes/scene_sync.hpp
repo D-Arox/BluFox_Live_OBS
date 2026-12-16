@@ -19,13 +19,6 @@
 
 namespace blufox {
 
-enum class LayoutError {
-	None,
-	NeedsReconnect, // the connection is older than the scene builder (403 insufficient_scope)
-	NotAllowed,     // 403: the person's role doesn't allow the overlays (or Live isn't available)
-	Unreachable,    // no answer, or something that isn't a layout
-};
-
 class SceneSync : public QObject {
 	Q_OBJECT
 

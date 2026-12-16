@@ -40,9 +40,11 @@ private:
 	static void draw(void *param, uint32_t cx, uint32_t cy);
 	void createDisplay();
 	void destroyDisplay();
+	void syncDisplaySize();
 	bool live() const { return display_ != nullptr && weak_ != nullptr; }
 
 	obs_display_t *display_ = nullptr;
+	bool screenHooked_ = false;
 	obs_weak_source_t *weak_ = nullptr;
 	std::function<void(QPainter &, const QRectF &)> fallback_;
 };

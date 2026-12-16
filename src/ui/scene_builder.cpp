@@ -19,6 +19,9 @@
 #include <QKeyEvent>
 #include <QPainter>
 #include <QPointer>
+#include <QResizeEvent>
+#include <QScreen>
+#include <QScrollBar>
 #include <QShowEvent>
 #include <QAbstractItemView>
 #include <QStyledItemDelegate>
@@ -30,11 +33,71 @@ namespace blufox {
 namespace {
 
 constexpr int kWidth = 760;
+constexpr int kMinWidth = 520;
+constexpr int kPageMargin = 28;
+constexpr int kTileGap = 10;
+constexpr int kPreviewMin = 144; // the live preview's smallest height
 constexpr int kTileThumb = 116;
 constexpr const char *kCollectionName = "BluFox Live";
 constexpr int kStepMinMs = 280; // each scene line stays readable
 
 QPointer<SceneBuilderDialog> g_open;
+
+// A scene card: as big as what is inside it (a push button would size
+// itself by its own text, which it has none of).
+class TileButton : public QPushButton {
+public:
+	using QPushButton::QPushButton;
+	QSize sizeHint() const override { return layout() ? layout()->totalSizeHint() : QPushButton::sizeHint(); }
+	QSize minimumSizeHint() const override { return sizeHint(); }
+};
+
+// QStackedLayout answers heightForWidth with the tallest of all pages, so a
+// scroll area would make every page as tall as the tallest one: only the
+// shown page counts here.
+class PageStack : public QStackedWidget {
+public:
+	using QStackedWidget::QStackedWidget;
+	bool hasHeightForWidth() const override { return currentWidget() && currentWidget()->hasHeightForWidth(); }
+	int heightForWidth(int w) const override
+	{
+		QWidget *page = currentWidget();
+		if (!page)
+			return -1;
+		const int h = page->hasHeightForWidth() ? page->heightForWidth(w) : page->sizeHint().height();
+		return qMax(h, page->minimumSizeHint().height());
+	}
+};
+
+// The live preview at 16:9, as large as the room allows, centred. OBS draws
+// into a native window there; it never overlaps anything because it never
+// leaves this box and this box is laid out like any other widget.
+class AspectBox : public QWidget {
+public:
+	explicit AspectBox(QWidget *parent) : QWidget(parent)
+	{
+		setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+	}
+	void setChild(QWidget *child) { child_ = child; }
+	// It takes the room the page has left; the dialog is sized so that room
+	// is 16:9 of the page's width (SceneBuilderDialog::fitToPage).
+	QSize sizeHint() const override { return minimumSizeHint(); }
+	QSize minimumSizeHint() const override { return QSize(kPreviewMin * 16 / 9, kPreviewMin); }
+
+protected:
+	void resizeEvent(QResizeEvent *e) override
+	{
+		QWidget::resizeEvent(e);
+		if (!child_)
+			return;
+		const int w = qMin(width(), height() * 16 / 9);
+		const int h = w * 9 / 16;
+		child_->setGeometry((width() - w) / 2, (height() - h) / 2, w, h);
+	}
+
+private:
+	QWidget *child_ = nullptr;
+};
 
 // Two lines per entry in the Game list: the choice, then what it means.
 class TwoLineDelegate : public QStyledItemDelegate {
@@ -147,7 +210,6 @@ SceneBuilderDialog::SceneBuilderDialog(QWidget *parent) : QDialog(parent)
 	setObjectName(QStringLiteral("blufoxScenes"));
 	setWindowTitle(T("Scenes.Title"));
 	setWindowIcon(logoIcon());
-	setFixedWidth(kWidth);
 	colors_ = themeColors(parent ? parent->palette() : QApplication::palette());
 
 	auto *outer = new QVBoxLayout(this);
@@ -155,8 +217,22 @@ SceneBuilderDialog::SceneBuilderDialog(QWidget *parent) : QDialog(parent)
 	outer->setSpacing(0);
 	buildStepBar();
 	outer->addWidget(stepBar_);
-	pages_ = new QStackedWidget(this);
-	outer->addWidget(pages_);
+	// The pages scroll as one area when the screen is too short. A page with
+	// a live preview gets the room it needs and scrolls only when even its
+	// smallest preview doesn't fit on the screen.
+	scroll_ = new QScrollArea(this);
+	scroll_->setObjectName(QStringLiteral("pagesScroll"));
+	scroll_->setWidgetResizable(true);
+	scroll_->setFrameShape(QFrame::NoFrame);
+	scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	// A native window of its own, so a live preview inside (a native window
+	// OBS draws into) is clipped to it and never covers the step bar or the
+	// footer, even on a screen too short for the whole page.
+	scroll_->viewport()->setAttribute(Qt::WA_NativeWindow);
+	pages_ = new PageStack(scroll_);
+	scroll_->setWidget(pages_);
+	outer->addWidget(scroll_, 1);
+	scroll_->installEventFilter(this);
 
 	QVBoxLayout *l = nullptr;
 
@@ -164,16 +240,23 @@ SceneBuilderDialog::SceneBuilderDialog(QWidget *parent) : QDialog(parent)
 	pageWidgets_[Scenes] = page(&l);
 	l->addWidget(makeLabel(T("Scenes.Pick.Title"), "h1", pageWidgets_[Scenes], true));
 	l->addWidget(makeLabel(T("Scenes.Pick.Text"), "p", pageWidgets_[Scenes], true));
-	auto *grid = new QHBoxLayout();
-	grid->setSpacing(10);
+	// The cards at their full size, as many per row as fit.
+	tilesHost_ = new QWidget(pageWidgets_[Scenes]);
+	tilesGrid_ = new QGridLayout(tilesHost_);
+	tilesGrid_->setContentsMargins(0, 0, 0, 0);
+	tilesGrid_->setSpacing(kTileGap);
+	tilesGrid_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+	// Its width comes from the page; the cards wrap into it (reflowTiles).
+	tilesHost_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 	for (SceneTemplate t : kAllTemplates) {
 		Tile tile;
 		tile.tpl = t;
-		tile.button = new QPushButton(pageWidgets_[Scenes]);
+		tile.button = new TileButton(tilesHost_);
 		tile.button->setObjectName(QStringLiteral("sceneTile"));
 		tile.button->setCheckable(true);
 		tile.button->setChecked(true);
 		tile.button->setFocusPolicy(Qt::StrongFocus);
+		keyboardFocusRing(tile.button);
 		tile.button->setAutoDefault(false); // Space picks, Enter goes on
 		tile.button->setCursor(Qt::PointingHandCursor);
 		tile.button->setAccessibleName(sceneTitle(t));
@@ -195,13 +278,12 @@ SceneBuilderDialog::SceneBuilderDialog(QWidget *parent) : QDialog(parent)
 		row->addWidget(tile.tick);
 		row->addWidget(tile.name, 1);
 		col->addLayout(row);
-		// a push button sizes itself by its text, not by what is inside it
-		tile.button->setMinimumHeight(8 + kTileThumb * 9 / 16 + 8 + 22 + 10);
+		tile.button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 		connect(tile.button, &QPushButton::toggled, this, [this] { refreshTiles(); });
-		grid->addWidget(tile.button);
 		tiles_.push_back(tile);
 	}
-	l->addLayout(grid);
+	l->addWidget(tilesHost_);
+	l->addStretch(1);
 
 	// 2. Devices
 	pageWidgets_[Devices] = page(&l);
@@ -260,10 +342,7 @@ SceneBuilderDialog::SceneBuilderDialog(QWidget *parent) : QDialog(parent)
 	head->addWidget(makeLabel(T("Scenes.Preview.Title"), "h1", pageWidgets_[Preview]));
 	head->addWidget(makeLabel(T("Scenes.Preview.Sub"), "note", pageWidgets_[Preview]), 1, Qt::AlignBottom);
 	l->addLayout(head);
-	bigPreview_ = new SourcePreview(pageWidgets_[Preview]);
-	bigPreview_->setFixedSize(kWidth - 56, (kWidth - 56) * 9 / 16);
-	bigPreview_->setAccessibleName(T("Scenes.Preview.Title"));
-	l->addWidget(bigPreview_);
+	// The scene tabs, then the preview, then what the build does.
 	tabs_ = new QWidget(pageWidgets_[Preview]);
 	tabs_->setAccessibleName(T("Scenes.Preview.Tabs"));
 	auto *tabRow = new QHBoxLayout(tabs_);
@@ -276,6 +355,7 @@ SceneBuilderDialog::SceneBuilderDialog(QWidget *parent) : QDialog(parent)
 		b->setObjectName(QStringLiteral("sceneTab"));
 		b->setCheckable(true);
 		b->setFocusPolicy(Qt::StrongFocus);
+		keyboardFocusRing(b);
 		b->setAutoDefault(false);
 		b->setCursor(Qt::PointingHandCursor);
 		b->setProperty("tpl", int(t));
@@ -288,6 +368,11 @@ SceneBuilderDialog::SceneBuilderDialog(QWidget *parent) : QDialog(parent)
 		});
 	}
 	l->addWidget(tabs_);
+	auto *previewBox = new AspectBox(pageWidgets_[Preview]);
+	bigPreview_ = new SourcePreview(previewBox);
+	bigPreview_->setAccessibleName(T("Scenes.Preview.Title"));
+	previewBox->setChild(bigPreview_);
+	l->addWidget(previewBox, 1);
 	previewText_ = makeLabel(QString(), "p", pageWidgets_[Preview], true);
 	l->addWidget(previewText_);
 	previewNotes_ = new QVBoxLayout();
@@ -425,6 +510,10 @@ SceneBuilderDialog::SceneBuilderDialog(QWidget *parent) : QDialog(parent)
 			refreshPreview();
 		}
 	});
+
+	// Room left over goes below a page's content, never between its parts.
+	for (Page p : {Devices, Exists, Building, Done, Failed})
+		static_cast<QVBoxLayout *>(pageWidgets_[p]->layout())->addStretch(1);
 
 	applyTheme();
 	fillDevices();
@@ -584,6 +673,7 @@ void SceneBuilderDialog::loadLayout()
 		if (page_ == Preview) {
 			refreshPreview();
 			refreshPreviewNotes();
+			fitToPage();
 		}
 	});
 }
@@ -621,7 +711,8 @@ void SceneBuilderDialog::refreshPreviewNotes()
 		previewNotes_->addWidget(makeLabel(text, "note", pageWidgets_[Preview], true));
 	};
 	if (!layoutLoaded_) {
-		if (sync.lastError() == LayoutError::NeedsReconnect) {
+		const LayoutError error = sync.lastError();
+		if (error == LayoutError::NeedsReconnect || error == LayoutError::NotAllowed) {
 			auto *n = new Notice(pageWidgets_[Preview]);
 			n->set("info", T("Scenes.Preview.Reconnect.Title"), T("Scenes.Preview.Reconnect"), colors_);
 			auto *again = makeButton(T("Scenes.Preview.Reconnect.Action"), "secondary", 34, n);
@@ -632,7 +723,12 @@ void SceneBuilderDialog::refreshPreviewNotes()
 			n->actions()->addWidget(again);
 			n->actions()->addStretch(1);
 			previewNotes_->addWidget(n);
-		} else if (sync.lastError() != LayoutError::None) {
+		} else if (error == LayoutError::NotOnServer) {
+			// The overlays aren't on this BluFox yet: nothing to try again.
+			auto *n = new Notice(pageWidgets_[Preview]);
+			n->set("info", T("Scenes.Preview.NotOnServer.Title"), T("Scenes.Preview.NotOnServer"), colors_);
+			previewNotes_->addWidget(n);
+		} else if (error != LayoutError::None) {
 			auto *n = new Notice(pageWidgets_[Preview]);
 			n->set("warn", T("Scenes.Preview.Unreachable.Title"), T("Scenes.Preview.Unreachable"), colors_);
 			auto *again = makeButton(T("Scenes.Preview.TryAgain"), "secondary", 34, n);
@@ -739,9 +835,7 @@ void SceneBuilderDialog::showPage(Page p)
 		break;
 	}
 	describe(primaryBtn_, primaryBtn_->text());
-	pages_->currentWidget()->adjustSize();
-	pages_->setFixedHeight(pages_->currentWidget()->sizeHint().height());
-	adjustSize();
+	fitToPage();
 	if (p == Devices)
 		camera_->setFocus();
 	else if (p == Scenes && !tiles_.empty())
@@ -752,14 +846,129 @@ void SceneBuilderDialog::showPage(Page p)
 		quietBtn_->setFocus();
 }
 
+void SceneBuilderDialog::reflowTiles(int width)
+{
+	if (tiles_.empty())
+		return;
+	// Every card as large as the largest (labels differ by language).
+	QSize tile;
+	for (const Tile &t : tiles_) {
+		t.button->setMinimumSize(0, 0);
+		t.button->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+		t.button->layout()->activate();
+		tile = tile.expandedTo(t.button->sizeHint());
+	}
+	for (const Tile &t : tiles_)
+		t.button->setFixedSize(tile);
+	const int columns = qMax(1, (width + kTileGap) / (tile.width() + kTileGap));
+	if (columns == tileColumns_)
+		return;
+	tileColumns_ = columns;
+	for (const Tile &t : tiles_)
+		tilesGrid_->removeWidget(t.button);
+	for (size_t i = 0; i < tiles_.size(); ++i)
+		tilesGrid_->addWidget(tiles_[i].button, int(i) / columns, int(i) % columns);
+}
+
+bool SceneBuilderDialog::eventFilter(QObject *watched, QEvent *event)
+{
+	if (watched == scroll_ && event->type() == QEvent::Resize && page_ == Scenes && fitted_)
+		reflowToScroll();
+	return QDialog::eventFilter(watched, event);
+}
+
+void SceneBuilderDialog::fitToPage()
+{
+	QWidget *current = pages_->currentWidget();
+	// Only the shown page counts for the size; the others may be any size.
+	for (QWidget *w : pageWidgets_)
+		w->setSizePolicy(w == current ? QSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred)
+					      : QSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored));
+	// A native preview window would draw over the step bar and the footer if
+	// its page scrolled: those pages are never scrolled, the dialog keeps
+	// room for them instead.
+	const bool live = page_ == Devices || page_ == Preview;
+
+	const QRect avail = screen() ? screen()->availableGeometry() : QRect(0, 0, 1280, 720);
+	const int maxW = avail.width() - 40;
+	const int maxH = avail.height() - 60; // the window's title bar
+	int minW = kMinWidth;
+	for (QWidget *w : pageWidgets_)
+		minW = qMax(minW, w->layout()->totalMinimumSize().width());
+	minW = qMax(minW, footer_->sizeHint().width());
+	minW = qMin(minW, maxW);
+	const int w = qBound(minW, fitted_ ? width() : kWidth, qMax(minW, maxW));
+	fitted_ = true;
+
+	reflowTiles(w - 2 * kPageMargin);
+	QLayout *pl = current->layout();
+	pl->invalidate();
+	pl->activate();
+	const int chrome = chromeHeight();
+	const int pageH = pageHeight(w);
+	// The preview at 16:9 of the page's width when the screen allows.
+	const int extra = page_ == Preview ? qMax(0, (w - 2 * kPageMargin) * 9 / 16 - kPreviewMin) : 0;
+	const int minH = qMin(chrome + (live ? pageH : qMin(pageH, 160)), maxH);
+	// A page with a live preview scrolls only when the screen is too short.
+	const bool fits = !live || chrome + pageH <= maxH;
+	scroll_->setVerticalScrollBarPolicy(fits && live ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
+	setMinimumSize(minW, minH);
+	resize(w, qBound(minH, chrome + pageH + extra, qMax(minH, maxH)));
+	// The cards settle into their rows once the dialog has its width: then
+	// the height follows them, with no empty band under the cards.
+	if (page_ == Scenes)
+		QTimer::singleShot(0, this, [this, minH, maxH] {
+			if (page_ != Scenes)
+				return;
+			reflowToScroll();
+			resize(width(), qBound(minH, chromeHeight() + pageHeight(width()), qMax(minH, maxH)));
+		});
+}
+
+void SceneBuilderDialog::reflowToScroll()
+{
+	// Decided from the scroll area's own size, not from whether a scroll bar
+	// shows right now: one passing by while the dialog grows would take a
+	// column away for good.
+	const int full = scroll_->width() - 2 * kPageMargin;
+	reflowTiles(full);
+	if (pageHeight(scroll_->width()) > scroll_->height())
+		reflowTiles(full - scroll_->verticalScrollBar()->sizeHint().width());
+}
+
+int SceneBuilderDialog::pageHeight(int w) const
+{
+	// The scroll area never makes a page shorter than its minimum, which
+	// can be more than its height for this width (wrapped text).
+	QLayout *pl = pages_->currentWidget()->layout();
+	const int h = pl->hasHeightForWidth() ? pl->totalHeightForWidth(w) : pl->totalSizeHint().height();
+	return qMax(h, pl->totalMinimumSize().height());
+}
+
+int SceneBuilderDialog::chromeHeight() const
+{
+	return (stepBar_->isVisible() ? stepBar_->sizeHint().height() : 0) + footer_->sizeHint().height();
+}
+
+void SceneBuilderDialog::resizeEvent(QResizeEvent *e)
+{
+	QDialog::resizeEvent(e);
+	// Narrower means taller text: a page with a live preview keeps room for
+	// all of it, so it never has to scroll.
+	if (fitted_ && (page_ == Devices || page_ == Preview)) {
+		const int maxH = screen() ? screen()->availableGeometry().height() - 60 : 660;
+		const int need = qMin(chromeHeight() + pageHeight(width()), maxH);
+		if (need != minimumHeight())
+			QTimer::singleShot(0, this, [this, need] { setMinimumHeight(need); });
+	}
+}
+
 void SceneBuilderDialog::startBuild()
 {
 	if (outputsActive()) {
 		busyNotice_->set("warn", T("Scenes.Busy.Title"), T("Scenes.Busy.Text"), colors_);
 		busyNotice_->show();
-		pages_->currentWidget()->adjustSize();
-		pages_->setFixedHeight(pages_->currentWidget()->sizeHint().height());
-		adjustSize();
+		fitToPage();
 		return;
 	}
 	// A collection by that name already? Ask: update it, or make a second one.
