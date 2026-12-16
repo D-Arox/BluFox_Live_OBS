@@ -23,6 +23,8 @@
 #include <QAbstractItemView>
 #include <QStyledItemDelegate>
 
+#include <algorithm>
+
 namespace blufox {
 
 namespace {
