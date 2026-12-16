@@ -89,6 +89,7 @@ QByteArray serializeConfig(const ConfigData &data)
 	root["version"] = kConfigVersion;
 	root["wizard_done"] = data.wizardDone;
 	root["upload_kbps"] = data.uploadKbps;
+	root["upload_at_least"] = data.uploadAtLeast;
 	root["update_check"] = data.updateCheckEnabled;
 	root["last_update_check"] = static_cast<double>(data.lastUpdateCheck);
 	root["last_seen_tag"] = data.lastSeenTag;
@@ -98,6 +99,10 @@ QByteArray serializeConfig(const ConfigData &data)
 	root["dock_details_open"] = data.dockDetailsOpen;
 	root["twitch_note_dismissed"] = data.twitchNoteDismissed;
 	root["reopen_obs_after_update"] = data.reopenObsAfterUpdate;
+	root["scenes_collection"] = data.scenesCollection;
+	root["scenes_layout_version"] = data.scenesLayoutVersion;
+	root["scenes_layout_dismissed"] = data.scenesLayoutDismissed;
+	root["scenes_overlays_seen"] = data.scenesOverlaysSeen;
 
 	QJsonArray list;
 	for (const Destination &d : data.destinations) {
@@ -137,6 +142,7 @@ bool parseConfig(const QByteArray &json, ConfigData &out)
 	data.version = clampInt(root["version"], kConfigVersion, 1, 1000000);
 	data.wizardDone = boolOr(root["wizard_done"], false);
 	data.uploadKbps = clampInt(root["upload_kbps"], 0, 0, 10000000);
+	data.uploadAtLeast = boolOr(root["upload_at_least"], false);
 	data.updateCheckEnabled = boolOr(root["update_check"], true);
 	data.lastUpdateCheck =
 		root["last_update_check"].isDouble() ? static_cast<qint64>(root["last_update_check"].toDouble()) : 0;
@@ -147,6 +153,10 @@ bool parseConfig(const QByteArray &json, ConfigData &out)
 	data.dockDetailsOpen = boolOr(root["dock_details_open"], false);
 	data.twitchNoteDismissed = root["twitch_note_dismissed"].toString().left(200);
 	data.reopenObsAfterUpdate = boolOr(root["reopen_obs_after_update"], true);
+	data.scenesCollection = root["scenes_collection"].toString().left(200);
+	data.scenesLayoutVersion = clampInt(root["scenes_layout_version"], 0, 0, 2147483647);
+	data.scenesLayoutDismissed = clampInt(root["scenes_layout_dismissed"], 0, 0, 2147483647);
+	data.scenesOverlaysSeen = root["scenes_overlays_seen"].toString().left(40);
 
 	const QJsonArray list = root["destinations"].toArray();
 	for (qsizetype i = 0; i < list.size(); ++i) {

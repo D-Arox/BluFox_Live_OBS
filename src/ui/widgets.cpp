@@ -253,7 +253,7 @@ PlatformForm::PlatformForm(Mode mode, QWidget *parent) : QWidget(parent), mode_(
 void PlatformForm::applyTheme(const ThemeColors &c)
 {
 	colors_ = c;
-	advancedToggle_->setColors(c.text2, c.text3);
+	advancedToggle_->setColors(c.text2, c.text3, c.focus);
 	for (QPushButton *b : {pasteServer_, pasteKey_})
 		b->setIcon(lineIconSet(QStringLiteral("paste"), c.text));
 	help_->setIcon(lineIconSet(QStringLiteral("ext"), c.emberText));

@@ -148,10 +148,32 @@ struct UploadFigure {
 };
 UploadFigure uploadFigure(const std::vector<OutputLoad> &outputs);
 
-// uploadKbps <= 0 means unknown. Up to 75 % of the upload is Ok, up to 90 %
-// is Tight, above is TooLow. Every platform is a full upload of its own, even
-// when the encoder is shared.
-UploadAssessment assessUpload(const std::vector<OutputLoad> &outputs, int uploadKbps);
+// How the upload figure is known.
+enum class UploadBound {
+	// The line's limit, or a figure the user gave: up to 75 % of it is Ok, up
+	// to 90 % is Tight, above is TooLow.
+	Measured,
+	// The upload test carried this much without drops or congestion. The line
+	// may well be faster, so it is only a lower bound: up to this figure (plus
+	// kUploadAtLeastTolerancePercent) is Ok, above it nothing is known
+	// (Unknown). It never says Tight or TooLow.
+	AtLeast,
+};
+
+constexpr int kUploadAtLeastTolerancePercent = 5;
+
+// The verdict for 'totalKbps' on an upload of 'uploadKbps' (<= 0: unknown).
+UploadVerdict uploadVerdict(int totalKbps, int uploadKbps, UploadBound bound = UploadBound::Measured);
+
+// uploadKbps <= 0 means unknown. See uploadVerdict for the thresholds. Every
+// platform is a full upload of its own, even when the encoder is shared.
+UploadAssessment assessUpload(const std::vector<OutputLoad> &outputs, int uploadKbps,
+			      UploadBound bound = UploadBound::Measured);
+
+// True when OBS's own stream to Twitch is above what Twitch's broadcasting
+// guidelines list for a stream from OBS (1080p60). Not when OBS uses Twitch's
+// Enhanced Broadcasting, where Twitch sets the qualities itself.
+bool twitchMainAboveGuidelines(const VideoSettings &main, bool enhancedBroadcasting);
 
 // ---------------------------------------------------------------------------
 // Extra encoder load, shown before going live

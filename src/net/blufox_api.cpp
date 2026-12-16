@@ -17,6 +17,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
 #include <QSysInfo>
 
 #include <cstdlib>
@@ -601,6 +602,25 @@ void BluFoxApi::addMarker()
 			return;
 		const bool ok = status == 200;
 		emit actionFinished("marker", ok, ok ? QStringLiteral("Dock.Marker.Done") : errorKeyFor(status, data));
+	});
+}
+
+void BluFoxApi::fetchLayout(QObject *context, std::function<void(int, const QByteArray &)> done)
+{
+	if (!isSignedIn()) {
+		done(401, QByteArray());
+		return;
+	}
+	HttpRequest req;
+	req.url = endpoint("layout");
+	req.bearerToken = token_;
+	req.allowlist = blufoxAllowlist();
+	req.maxBytes = 256 * 1024;
+	QPointer<QObject> guard(context);
+	HttpClient::instance().send(std::move(req), this, [this, guard, done](const HttpResponse &r) {
+		if (handleAuthFailure(r.status) || !guard)
+			return;
+		done(r.status, QByteArray::fromStdString(r.body));
 	});
 }
 

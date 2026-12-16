@@ -64,6 +64,8 @@ target_sources(
     src/core/platforms.cpp
     src/core/presets.cpp
     src/core/quality.cpp
+    src/core/scene_ownership.cpp
+    src/core/scene_plan.cpp
     src/core/sha256.cpp
     src/core/speedtest.cpp
     src/core/status.cpp
@@ -82,10 +84,16 @@ target_sources(
     src/multistream/config_data.cpp
     src/multistream/output_manager.cpp
     src/multistream/speed_test.cpp
+    src/scenes/layout.cpp
+    src/scenes/obs_scenes.cpp
+    src/scenes/scene_sync.cpp
     src/ui/theme.cpp
     src/ui/controls.cpp
     src/ui/widgets.cpp
     src/ui/chat_view.cpp
+    src/ui/obs_preview.cpp
+    src/ui/scene_builder.cpp
+    src/ui/scene_thumb.cpp
     src/ui/dock.cpp
     src/ui/settings_dialog.cpp
     src/ui/wizard.cpp

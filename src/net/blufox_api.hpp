@@ -87,6 +87,16 @@ public:
 	// The channel's profile picture (null: none, or not loaded: show the letter).
 	const QImage &avatar() const { return avatar_; }
 
+	// BluFox Live is available to this connection: signed in, and the server
+	// answered the dock's summary (BluFox Live is staff-only; everyone else
+	// gets 403 live_unavailable and never a summary).
+	bool liveAvailable() const { return isSignedIn() && summary_.valid; }
+
+	// GET /layout for "Build my scenes" (scene builder). 'done' gets the HTTP
+	// status (0: no answer) and the body; 401 signs out as everywhere else.
+	// The body carries overlay links with a personal key: never log it.
+	void fetchLayout(QObject *context, std::function<void(int status, const QByteArray &body)> done);
+
 	void shutdown();
 
 signals:

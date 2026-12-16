@@ -62,6 +62,7 @@ private:
 	void refreshRows(const QVector<OutputStatus> &statuses, bool live);
 	void refreshNotice(const QVector<OutputStatus> &statuses, bool live);
 	void refreshActions(const QVector<OutputStatus> &statuses, bool live);
+	void refreshLayoutCard(bool live);
 	void refreshDetails(const QVector<OutputStatus> &statuses);
 	void refreshLayout();
 	void updateChatPolling();
@@ -118,6 +119,11 @@ private:
 	Notice *notice_;
 	QString noticeKey_;
 	QProgressBar *noticeBar_ = nullptr;
+	QFrame *layoutCard_;
+	QLabel *layoutFox_;
+	QLabel *layoutThumb_;
+	QLabel *layoutText_;
+	QPushButton *layoutApply_;
 	QFrame *list_;
 	QVBoxLayout *rowsLayout_;
 	std::map<QString, Row> rows_;

@@ -29,6 +29,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "net/ingest_probe.hpp"
 #include "net/update_check.hpp"
 #include "net/updater.hpp"
+#include "scenes/scene_sync.hpp"
 #include "secrets/secret_worker.hpp"
 #include "ui/dock.hpp"
 #include "ui/i18n.hpp"
@@ -76,6 +77,7 @@ void shutdownPlugin()
 		return;
 	g_shutDown = true;
 	SpeedTest::instance().cancel();
+	SceneSync::instance().setPolling(false);
 	OutputManager::instance().setFrontendReady(false);
 	OutputManager::instance().releaseAll();
 	BluFoxApi::instance().shutdown();
@@ -94,6 +96,7 @@ void onFrontendEvent(enum obs_frontend_event event, void *)
 		Config::instance().warmUp(&om);
 		BluFoxApi::instance().loadStoredToken();
 		BluFoxApi::instance().setPolling(true);
+		SceneSync::instance().setPolling(true);
 		if (!Config::instance().wizardDone) {
 			// First run: show the dock (OBS adds new docks hidden) and the wizard.
 			for (QWidget *w = g_dock; w; w = w->parentWidget()) {
@@ -135,6 +138,9 @@ void onFrontendEvent(enum obs_frontend_event event, void *)
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPED:
 		om.onMainStopped();
+		break;
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
+		SceneSync::instance().collectionChanged();
 		break;
 	case OBS_FRONTEND_EVENT_THEME_CHANGED:
 		if (g_dock)

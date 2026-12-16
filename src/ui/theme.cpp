@@ -228,6 +228,7 @@ QString sharedRules()
 %R QPushButton[h="36"] { min-height: 32px; }
 %R QPushButton[h="34"] { min-height: 30px; padding: 0 14px; }
 %R QPushButton[h="32"] { min-height: 28px; padding: 0 12px; font-size: 14px; }
+%R QAbstractButton { outline: none; }
 %R QPushButton[kind]:focus { border: 2px solid @focus; }
 %R QPushButton[kind="link"]:focus { border: 0; background: @raised; }
 %R QToolButton:focus { border: 2px solid @focus; }
@@ -367,6 +368,9 @@ QString dockStyleSheet(const ThemeColors &c)
 %R QLabel#emptyTitle { font-size: 16px; font-weight: 700; color: @t; }
 %R QLabel#emptyTitleLarge { font-size: 17px; font-weight: 700; color: @t; }
 %R QLabel#emptyText { font-size: 14px; color: @t2; }
+%R QFrame#layoutCard { background: @base; border: 1px solid @ember; border-radius: 10px; }
+%R QLabel#layoutTitle { font-size: 15px; font-weight: 700; color: @t; }
+%R QLabel#layoutText { font-size: 13px; color: @t2; }
 %R QFrame#wideColumn { border: 0; border-right: 1px solid @line; }
 %R QLabel#feedback { font-size: 13px; color: @t2; }
 )");
@@ -418,6 +422,19 @@ QString dialogStyleSheet(const ThemeColors &c, const QString &rootName)
 %R QLabel#groupTitle { font-size: 17px; font-weight: 700; color: @t; }
 %R QLabel#keysNote { font-size: 13px; color: @t3; }
 %R QCheckBox#plainCheck { color: @t; font-size: 14px; spacing: 8px; }
+
+%R QPushButton#sceneTile { background: @base; border: 1px solid @buttonBorder; border-radius: 12px; padding: 0; text-align: left; min-height: 111px; }
+%R QPushButton#sceneTile:checked { border: 2px solid @ember; }
+%R QPushButton#sceneTile:focus { border: 2px solid @focus; }
+%R QLabel#tileLabel { font-size: 14px; font-weight: 600; color: @t; }
+%R QPushButton#sceneTab { background: transparent; border: 1px solid transparent; border-radius: 8px; min-height: 36px; color: @t2; font-size: 14px; font-weight: 600; padding: 0 8px; }
+%R QPushButton#sceneTab:checked { background: @raised; border-color: @buttonBorder; color: @t; }
+%R QPushButton#sceneTab:hover { color: @t; }
+%R QPushButton#sceneTab:focus { border: 2px solid @focus; }
+%R QLabel#devLabel { font-size: 15px; font-weight: 600; color: @t; }
+%R QLabel#buildLine { font-size: 15px; font-weight: 500; color: @t; }
+%R QLabel#buildLine[state="todo"] { color: @t3; }
+%R QLabel#buildLine[state="now"] { font-weight: 700; }
 )");
 	return fill(s, c, QStringLiteral("#") + rootName);
 }

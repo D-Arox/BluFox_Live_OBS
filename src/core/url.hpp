@@ -39,6 +39,12 @@ const std::vector<std::string> &updateCheckAllowlist();
 // Twitch's image CDN). Image GETs only, never with the BluFox token.
 const std::vector<std::string> &imageAllowlist();
 
+// A BluFox Live overlay page as the scene builder accepts it for a browser
+// source: https on *.blufox-studio.com (port 443), the path /o/<token> with a
+// token of 20 to 128 letters, digits, '-' or '_', and no query other than
+// "product=live", no fragment. Anything else never goes into OBS.
+bool isLiveOverlayUrl(std::string_view url);
+
 // The BluFox token may only ever be sent to a URL on blufoxAllowlist(). The
 // HTTP client refuses any request with a token to anywhere else.
 bool mayCarryBluFoxToken(std::string_view url);

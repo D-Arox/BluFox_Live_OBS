@@ -310,23 +310,31 @@ int defaultBitrateKbps(Platform platform, int height, int fps, int mainBitrateKb
 	return recommended;
 }
 
-UploadAssessment assessUpload(const std::vector<OutputLoad> &outputs, int uploadKbps)
+UploadVerdict uploadVerdict(int totalKbps, int uploadKbps, UploadBound bound)
+{
+	if (uploadKbps <= 0)
+		return UploadVerdict::Unknown;
+	const long long total = std::max(0, totalKbps);
+	const long long upload = uploadKbps;
+	if (bound == UploadBound::AtLeast) {
+		// Proven: the line carried this much without trouble. Beyond it the
+		// test says nothing, so neither "fits" nor "too slow".
+		return total * 100 <= upload * (100 + kUploadAtLeastTolerancePercent) ? UploadVerdict::Ok
+										      : UploadVerdict::Unknown;
+	}
+	if (total * 100 <= upload * 75)
+		return UploadVerdict::Ok;
+	if (total * 100 <= upload * 90)
+		return UploadVerdict::Tight;
+	return UploadVerdict::TooLow;
+}
+
+UploadAssessment assessUpload(const std::vector<OutputLoad> &outputs, int uploadKbps, UploadBound bound)
 {
 	UploadAssessment a;
 	a.totalKbps = totalUploadKbps(outputs);
-	if (uploadKbps <= 0) {
-		a.verdict = UploadVerdict::Unknown;
-		return a;
-	}
-	const double ratio = static_cast<double>(a.totalKbps) / static_cast<double>(uploadKbps);
-	if (ratio <= 0.75)
-		a.verdict = UploadVerdict::Ok;
-	else if (ratio <= 0.90)
-		a.verdict = UploadVerdict::Tight;
-	else
-		a.verdict = UploadVerdict::TooLow;
-
-	if (a.verdict == UploadVerdict::Ok)
+	a.verdict = uploadVerdict(a.totalKbps, uploadKbps, bound);
+	if (a.verdict == UploadVerdict::Ok || a.verdict == UploadVerdict::Unknown)
 		return a;
 
 	// Suggest lowering the most expensive extra destination (never Twitch, so
@@ -345,6 +353,14 @@ UploadAssessment assessUpload(const std::vector<OutputLoad> &outputs, int upload
 		a.suggestBitrateKbps = recommendedBitrateKbps(720, 60);
 	}
 	return a;
+}
+
+bool twitchMainAboveGuidelines(const VideoSettings &main, bool enhancedBroadcasting)
+{
+	if (enhancedBroadcasting)
+		return false;
+	const PlatformInfo &twitch = platformInfo(Platform::Twitch);
+	return main.height > twitch.maxHeight || main.fps > twitch.maxFps;
 }
 
 } // namespace blufox

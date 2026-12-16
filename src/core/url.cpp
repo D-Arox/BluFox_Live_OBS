@@ -175,6 +175,28 @@ bool mayCarryBluFoxToken(std::string_view url)
 	return isAllowedHttpsUrl(url, blufoxAllowlist());
 }
 
+bool isLiveOverlayUrl(std::string_view url)
+{
+	if (url.size() > 512 || url.find('#') != std::string_view::npos)
+		return false;
+	if (!isAllowedHttpsUrl(url, blufoxAllowlist()))
+		return false;
+	const ParsedUrl u = parseUrl(url);
+	if (!u.ok || (!u.query.empty() && u.query != "product=live"))
+		return false;
+	constexpr std::string_view prefix = "/o/";
+	if (u.path.compare(0, prefix.size(), prefix) != 0)
+		return false;
+	const std::string token = u.path.substr(prefix.size());
+	if (token.size() < 20 || token.size() > 128)
+		return false;
+	for (char c : token)
+		if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' ||
+		      c == '_'))
+			return false;
+	return true;
+}
+
 IngestUrlStatus validateIngestUrl(std::string_view url, bool platformRequiresSecure)
 {
 	size_t start = 0;

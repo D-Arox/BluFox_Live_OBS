@@ -209,6 +209,7 @@ MainStreamInfo OutputManager::computeMainStream() const
 			if (ab > 0)
 				info.audioKbps = ab;
 		}
+		info.enhancedBroadcasting = config_get_bool(profile, "Stream1", "EnableMultitrackVideo");
 		info.probed = true;
 	}
 	info.configured = configured;

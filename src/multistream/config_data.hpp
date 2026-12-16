@@ -41,6 +41,9 @@ struct ConfigData {
 	QVector<Destination> destinations;
 	bool wizardDone = false;
 	int uploadKbps = 0; // 0: unknown
+	// The upload test carried uploadKbps cleanly, so the upload is at least
+	// that (it may be faster). False: it is the line's limit as measured.
+	bool uploadAtLeast = false;
 	bool updateCheckEnabled = true;
 	qint64 lastUpdateCheck = 0;
 	QString lastSeenTag;
@@ -56,6 +59,14 @@ struct ConfigData {
 	QString twitchNoteDismissed;
 	// After an in-plugin update, the installer opens OBS again.
 	bool reopenObsAfterUpdate = true;
+	// "Build my scenes": the scene collection it made (empty: none yet), the
+	// layout version from BluFox applied there, the one "Not now" was pressed
+	// for, and the newest overlay change the dock already told about. No
+	// overlay links here: those live only in OBS's scene collection.
+	QString scenesCollection;
+	int scenesLayoutVersion = 0;
+	int scenesLayoutDismissed = 0;
+	QString scenesOverlaysSeen;
 };
 
 QByteArray serializeConfig(const ConfigData &data);

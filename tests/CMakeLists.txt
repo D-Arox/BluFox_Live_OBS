@@ -18,6 +18,8 @@ add_library(
   ${CORE_DIR}/platforms.cpp
   ${CORE_DIR}/presets.cpp
   ${CORE_DIR}/quality.cpp
+  ${CORE_DIR}/scene_ownership.cpp
+  ${CORE_DIR}/scene_plan.cpp
   ${CORE_DIR}/sha256.cpp
   ${CORE_DIR}/speedtest.cpp
   ${CORE_DIR}/status.cpp
@@ -50,6 +52,8 @@ set(
   test_avatar
   test_speedtest
   test_update
+  test_scene_plan
+  test_scene_ownership
 )
 foreach(_test IN LISTS _tests)
   add_executable(${_test} ${_test}.cpp)
@@ -65,6 +69,12 @@ if(Qt6Core_FOUND)
   target_include_directories(test_config PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src/multistream)
   target_link_libraries(test_config PRIVATE blufox_core Qt6::Core)
   add_test(NAME test_config COMMAND test_config)
+
+  # The layout from BluFox is parsed with QJsonDocument too.
+  add_executable(test_layout test_layout.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/scenes/layout.cpp)
+  target_include_directories(test_layout PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src/scenes)
+  target_link_libraries(test_layout PRIVATE blufox_core Qt6::Core)
+  add_test(NAME test_layout COMMAND test_layout)
 else()
-  message(WARNING "Qt6 Core not found: test_config (settings round trip) is not built")
+  message(WARNING "Qt6 Core not found: test_config (settings round trip) and test_layout are not built")
 endif()

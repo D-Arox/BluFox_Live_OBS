@@ -158,13 +158,20 @@ void SpeedTest::begin(const std::string &server, std::string &key)
 	obs_output_set_service(output_, service_);
 	obs_output_set_reconnect_settings(output_, 0, 0); // a test never reconnects
 
-	// x264 in CBR sends the bitrate it is given (it pads a still picture), at
-	// 720p and a fast preset so the test costs little CPU.
+	// The test can only show what it sends, so the encoder must really send
+	// the target, also for a still or black scene that would otherwise
+	// compress to almost nothing. x264 in CBR does: OBS turns on x264's
+	// filler data for CBR, and the options below ask for it again (HRD in CBR
+	// mode pads to the bitrate as well, also on x264 builds without the
+	// filler option). Always x264, never OBS's stream encoder, at 720p and a
+	// fast preset so the test costs little CPU.
 	obs_data_t *vs = obs_data_create();
 	obs_data_set_string(vs, "rate_control", "CBR");
 	obs_data_set_int(vs, "bitrate", targetKbps_);
+	obs_data_set_bool(vs, "use_bufsize", false); // VBV buffer = bitrate: an even stream
 	obs_data_set_int(vs, "keyint_sec", 2);
 	obs_data_set_string(vs, "preset", "veryfast");
+	obs_data_set_string(vs, "x264opts", "nal-hrd=cbr filler=1");
 	video_ = obs_video_encoder_create("obs_x264", "BluFox Live upload test video", vs, nullptr);
 	obs_data_release(vs);
 	obs_data_t *as = obs_data_create();
@@ -237,7 +244,10 @@ void SpeedTest::sample()
 		return;
 	const SpeedResult result = evaluateSpeedTest(samples_);
 	teardown();
-	obs_log(LOG_INFO, "upload test finished (%d kbps measured)", result.measuredKbps);
+	obs_log(LOG_INFO, "upload test finished (%d kbps sent, %d kbps carried, %s)", targetKbps_, result.measuredKbps,
+		result.verdict == SpeedVerdict::AtLeast   ? "clean"
+		: result.verdict == SpeedVerdict::Limited ? "limited"
+							  : "failed");
 	if (result.verdict == SpeedVerdict::Failed)
 		emit failed(QStringLiteral("SpeedTest.Error.Connect"));
 	else

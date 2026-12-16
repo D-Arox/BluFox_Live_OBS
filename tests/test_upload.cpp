@@ -34,6 +34,43 @@ int main()
 	CHECK_EQ(low.suggestHeight, 720);
 	CHECK_EQ(low.suggestBitrateKbps, 3000);
 
+	// A clean upload test is a lower bound: what it carried fits (with a 5 %
+	// tolerance), above it nothing is known. Never Tight or TooLow.
+	CHECK(uploadVerdict(5800, 6900, UploadBound::AtLeast) == UploadVerdict::Ok);
+	CHECK(uploadVerdict(6900, 6900, UploadBound::AtLeast) == UploadVerdict::Ok);
+	CHECK(uploadVerdict(7245, 6900, UploadBound::AtLeast) == UploadVerdict::Ok);
+	CHECK(uploadVerdict(7246, 6900, UploadBound::AtLeast) == UploadVerdict::Unknown);
+	CHECK(uploadVerdict(16980, 9000, UploadBound::AtLeast) == UploadVerdict::Unknown);
+	CHECK(uploadVerdict(5800, 0, UploadBound::AtLeast) == UploadVerdict::Unknown);
+	// The same figure as the line's limit: 84 % is tight
+	CHECK(uploadVerdict(5800, 6900) == UploadVerdict::Tight);
+	CHECK(uploadVerdict(7500, 10000) == UploadVerdict::Ok);
+	CHECK(uploadVerdict(7501, 10000) == UploadVerdict::Tight);
+	CHECK(uploadVerdict(9000, 10000) == UploadVerdict::Tight);
+	CHECK(uploadVerdict(9001, 10000) == UploadVerdict::TooLow);
+	{
+		const auto atLeast = assessUpload(design, 9000, UploadBound::AtLeast);
+		CHECK(atLeast.verdict == UploadVerdict::Unknown);
+		CHECK_EQ(atLeast.suggestLowerIndex, -1); // nothing to lower: nothing is known
+		CHECK(assessUpload(design, 17000, UploadBound::AtLeast).verdict == UploadVerdict::Ok);
+	}
+
+	// OBS's own Twitch stream above Twitch's guidelines (1080p60)
+	{
+		VideoSettings v;
+		v.height = 1440;
+		v.fps = 60;
+		CHECK(twitchMainAboveGuidelines(v, false));
+		CHECK(!twitchMainAboveGuidelines(v, true)); // Enhanced Broadcasting: Twitch decides
+		v.height = 1080;
+		CHECK(!twitchMainAboveGuidelines(v, false));
+		v.fps = 120;
+		CHECK(twitchMainAboveGuidelines(v, false));
+		v.height = 720;
+		v.fps = 60;
+		CHECK(!twitchMainAboveGuidelines(v, false));
+	}
+
 	// Nothing left to lower
 	const auto none = assessUpload(
 		{load("Twitch", Platform::Twitch, 6000, 1080, true), load("Kick", Platform::Kick, 3000, 720)}, 3000);
