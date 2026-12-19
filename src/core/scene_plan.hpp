@@ -138,4 +138,18 @@ Rect visibleRect(const PlannedPart &part);
 // The scene names the OBS side uses, by locale key: "Scenes.Template.gameplay".
 std::string templateNameKey(SceneTemplate t);
 
+// Why BluFox's overlays (GET /api/v1/obs/layout) didn't load, from the answer.
+// The scenes are built without overlays in every case.
+enum class LayoutError {
+	None,
+	NeedsReconnect, // 401, or 403 insufficient_scope: the connection can't read overlays
+	NotAllowed,     // 403 otherwise: the person's role doesn't allow the overlays
+	NotOnServer,    // 404: this BluFox doesn't offer the overlays yet
+	Unreachable,    // no answer (network), a server error, or not a layout
+};
+
+// 'status' 0 or below: no HTTP answer. 'parsed': the 200 body was a layout.
+// 'errorCode': the "error" field of a 403 body.
+LayoutError layoutError(int status, bool parsed, std::string_view errorCode);
+
 } // namespace blufox

@@ -35,19 +35,6 @@ namespace blufox {
 
 namespace {
 
-// Takes the height of its content when there is room, and scrolls when the
-// dock is too short, so Go live sits right under the list but stays pinned.
-class FitScrollArea : public QScrollArea {
-public:
-	using QScrollArea::QScrollArea;
-	QSize sizeHint() const override
-	{
-		const QSize content = widget() ? widget()->sizeHint() : QSize(0, 0);
-		return QSize(QScrollArea::sizeHint().width(), content.height() + 2 * frameWidth());
-	}
-	QSize minimumSizeHint() const override { return QSize(0, 60); }
-};
-
 constexpr int kWideFrom = 760;
 constexpr int kStreamColumn = 360;
 constexpr const char *kHelpUrl = "https://github.com/D-Arox/BluFox_Live_OBS#readme";
@@ -117,6 +104,7 @@ BluFoxDock::BluFoxDock(QWidget *parent) : QWidget(parent)
 		b->setCheckable(true);
 		b->setAutoExclusive(true);
 		b->setFocusPolicy(Qt::StrongFocus);
+		keyboardFocusRing(b);
 		b->setCursor(Qt::PointingHandCursor);
 		b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 		b->setMinimumHeight(40);
@@ -221,8 +209,22 @@ QWidget *BluFoxDock::buildStreamPage()
 	layout->setContentsMargins(0, 0, 0, 0);
 	layout->setSpacing(0);
 
+	// One column, top to bottom: band, notices, every platform row at its
+	// full height, then the buttons. When the dock is too short, all of it
+	// scrolls together and only the buttons are pinned under it.
+	scroll_ = new QScrollArea(page);
+	scroll_->setWidgetResizable(true);
+	scroll_->setFrameShape(QFrame::NoFrame);
+	scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	auto *content = new QWidget(scroll_);
+	content->setObjectName(QStringLiteral("scrollContent"));
+	scroll_->setWidget(content);
+	auto *column = new QVBoxLayout(content);
+	column->setContentsMargins(0, 0, 0, 0);
+	column->setSpacing(0);
+
 	// The status band: the one bold thing, readable from across the room.
-	band_ = new QFrame(page);
+	band_ = new QFrame(content);
 	band_->setObjectName(QStringLiteral("statusBand"));
 	band_->setProperty("live", false);
 	auto *bandLayout = new QVBoxLayout(band_);
@@ -250,6 +252,7 @@ QWidget *BluFoxDock::buildStreamPage()
 	more_->setObjectName(QStringLiteral("more"));
 	more_->setPopupMode(QToolButton::InstantPopup);
 	more_->setFocusPolicy(Qt::StrongFocus);
+	keyboardFocusRing(more_);
 	more_->setCursor(Qt::PointingHandCursor);
 	more_->setIconSize(QSize(20, 20));
 	describe(more_, T("Dock.More"), T("Dock.More.Tip"));
@@ -263,26 +266,20 @@ QWidget *BluFoxDock::buildStreamPage()
 	bandLayout->addWidget(bigState_);
 	bandSub_ = makeLabel(QString(), "bandSub", band_);
 	bandLayout->addWidget(bandSub_);
-	layout->addWidget(band_);
+	column->addWidget(band_);
 
-	// The middle scrolls (notices and the list); the button stays pinned.
-	scroll_ = new FitScrollArea(page);
-	scroll_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-	scroll_->setWidgetResizable(true);
-	scroll_->setFrameShape(QFrame::NoFrame);
-	scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-	auto *content = new QWidget(scroll_);
-	content->setObjectName(QStringLiteral("scrollContent"));
-	scroll_->setWidget(content);
-	auto *middle = new QVBoxLayout(content);
-	middle->setContentsMargins(12, 12, 12, 0);
-	middle->setSpacing(12);
+	flow_ = new QWidget(content);
+	flowLayout_ = new QVBoxLayout(flow_);
+	flowLayout_->setContentsMargins(12, 12, 12, 14);
+	flowLayout_->setSpacing(12);
+	auto *middle = flowLayout_;
+	QWidget *host = flow_;
 	noticeLayout_ = new QVBoxLayout();
-	notice_ = new Notice(content);
+	notice_ = new Notice(host);
 	notice_->hide();
 	noticeLayout_->addWidget(notice_);
 	// "New layout from BluFox": a layout sent from the web, applied only on a yes.
-	layoutCard_ = new QFrame(content);
+	layoutCard_ = new QFrame(host);
 	layoutCard_->setObjectName(QStringLiteral("layoutCard"));
 	layoutCard_->setAccessibleName(T("Scenes.New.Title"));
 	auto *lc = new QVBoxLayout(layoutCard_);
@@ -318,14 +315,14 @@ QWidget *BluFoxDock::buildStreamPage()
 	noticeLayout_->addWidget(layoutCard_);
 	middle->addLayout(noticeLayout_);
 
-	list_ = new QFrame(content);
+	list_ = new QFrame(host);
 	list_->setObjectName(QStringLiteral("platformList"));
 	rowsLayout_ = new QVBoxLayout(list_);
 	rowsLayout_->setContentsMargins(0, 0, 0, 0);
 	rowsLayout_->setSpacing(0);
 	middle->addWidget(list_);
 
-	emptyCard_ = new QFrame(content);
+	emptyCard_ = new QFrame(host);
 	emptyCard_->setObjectName(QStringLiteral("card"));
 	auto *ec = new QVBoxLayout(emptyCard_);
 	ec->setContentsMargins(16, 18, 16, 18);
@@ -336,53 +333,23 @@ QWidget *BluFoxDock::buildStreamPage()
 	ec->addWidget(emptyText_);
 	emptyCard_->hide();
 	middle->addWidget(emptyCard_);
-	layout->addWidget(scroll_);
 
-	bottom_ = new QWidget(page);
-	auto *bl = new QVBoxLayout(bottom_);
-	bl->setContentsMargins(12, 14, 12, 14);
+	// Go live, Add a platform, or Clip, Marker and End stream while live.
+	actionBar_ = new QWidget(host);
+	auto *bl = new QVBoxLayout(actionBar_);
+	bl->setContentsMargins(0, 0, 0, 0);
 	bl->setSpacing(12);
-	goLive_ = makeButton(T("Dock.GoLive"), "primary", 48, bottom_);
+	goLive_ = makeButton(T("Dock.GoLive"), "primary", 48, actionBar_);
 	goLive_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 	describe(goLive_, T("Dock.GoLive"), T("Dock.GoLive.Tip"));
 	connect(goLive_, &QPushButton::clicked, this, &BluFoxDock::goLive);
 	bl->addWidget(goLive_);
-	addPlatform_ = makeButton(T("Dock.AddPlatform"), "primary", 48, bottom_);
+	addPlatform_ = makeButton(T("Dock.AddPlatform"), "primary", 48, actionBar_);
 	addPlatform_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 	connect(addPlatform_, &QPushButton::clicked, this, [this] { openWizard(1); });
 	bl->addWidget(addPlatform_);
 
-	// One quiet line invites to connect BluFox; streaming works without it.
-	connectLine_ = new QPushButton(bottom_);
-	connectLine_->setObjectName(QStringLiteral("connectLine"));
-	connectLine_->setCursor(Qt::PointingHandCursor);
-	connectLine_->setFocusPolicy(Qt::StrongFocus);
-	describe(connectLine_, T("Dock.Connect"), T("Dock.Connect.Sub"));
-	auto *cl = new QHBoxLayout(connectLine_);
-	cl->setContentsMargins(12, 6, 12, 6);
-	cl->setSpacing(10);
-	connectFox_ = new QLabel(connectLine_);
-	connectFox_->setFixedSize(24, 24);
-	connectFox_->setAttribute(Qt::WA_TransparentForMouseEvents);
-	auto *ct = new QVBoxLayout();
-	ct->setSpacing(1);
-	auto *connectTitle = makeLabel(T("Dock.Connect"), "connectTitle", connectLine_);
-	auto *connectSub = makeLabel(T("Dock.Connect.Sub"), "muted", connectLine_);
-	connectTitle->setAttribute(Qt::WA_TransparentForMouseEvents);
-	connectSub->setAttribute(Qt::WA_TransparentForMouseEvents);
-	ct->addWidget(connectTitle);
-	ct->addWidget(connectSub);
-	connectChevron_ = new QLabel(connectLine_);
-	connectChevron_->setFixedSize(16, 16);
-	connectChevron_->setAttribute(Qt::WA_TransparentForMouseEvents);
-	cl->addWidget(connectFox_);
-	cl->addLayout(ct, 1);
-	cl->addWidget(connectChevron_);
-	connectLine_->setMinimumHeight(48);
-	connect(connectLine_, &QPushButton::clicked, this, &BluFoxDock::signIn);
-	bl->addWidget(connectLine_);
-
-	liveActions_ = new QWidget(bottom_);
+	liveActions_ = new QWidget(actionBar_);
 	auto *la = new QVBoxLayout(liveActions_);
 	la->setContentsMargins(0, 0, 0, 0);
 	la->setSpacing(10);
@@ -407,16 +374,55 @@ QWidget *BluFoxDock::buildStreamPage()
 	describe(end_, T("Dock.End"), T("Dock.End.Tip"));
 	connect(end_, &QPushButton::clicked, this, &BluFoxDock::askEndStream);
 	la->addWidget(end_);
-	feedback_ = makeLabel(QString(), "feedback", liveActions_, true);
+	bl->addWidget(liveActions_);
+	middle->addWidget(actionBar_);
+
+	// One quiet line invites to connect BluFox; streaming works without it.
+	connectLine_ = new QPushButton(host);
+	connectLine_->setObjectName(QStringLiteral("connectLine"));
+	connectLine_->setCursor(Qt::PointingHandCursor);
+	connectLine_->setFocusPolicy(Qt::StrongFocus);
+	keyboardFocusRing(connectLine_);
+	describe(connectLine_, T("Dock.Connect"), T("Dock.Connect.Sub"));
+	auto *cl = new QHBoxLayout(connectLine_);
+	cl->setContentsMargins(12, 6, 12, 6);
+	cl->setSpacing(10);
+	connectFox_ = new QLabel(connectLine_);
+	connectFox_->setFixedSize(24, 24);
+	connectFox_->setAttribute(Qt::WA_TransparentForMouseEvents);
+	auto *ct = new QVBoxLayout();
+	ct->setSpacing(1);
+	auto *connectTitle = makeLabel(T("Dock.Connect"), "connectTitle", connectLine_);
+	auto *connectSub = makeLabel(T("Dock.Connect.Sub"), "muted", connectLine_);
+	connectTitle->setAttribute(Qt::WA_TransparentForMouseEvents);
+	connectSub->setAttribute(Qt::WA_TransparentForMouseEvents);
+	ct->addWidget(connectTitle);
+	ct->addWidget(connectSub);
+	connectChevron_ = new QLabel(connectLine_);
+	connectChevron_->setFixedSize(16, 16);
+	connectChevron_->setAttribute(Qt::WA_TransparentForMouseEvents);
+	cl->addWidget(connectFox_);
+	cl->addLayout(ct, 1);
+	cl->addWidget(connectChevron_);
+	connectLine_->setMinimumHeight(48);
+	connect(connectLine_, &QPushButton::clicked, this, &BluFoxDock::signIn);
+	middle->addWidget(connectLine_);
+
+	// While live: what Clip and Marker answered, and Details.
+	liveExtras_ = new QWidget(host);
+	auto *lx = new QVBoxLayout(liveExtras_);
+	lx->setContentsMargins(0, 0, 0, 0);
+	lx->setSpacing(10);
+	feedback_ = makeLabel(QString(), "feedback", liveExtras_, true);
 	feedback_->setAccessibleName(T("Dock.Feedback"));
 	feedback_->hide();
-	la->addWidget(feedback_);
-	detailsToggle_ = new Disclosure(T("Dock.Details"), liveActions_);
+	lx->addWidget(feedback_);
+	detailsToggle_ = new Disclosure(T("Dock.Details"), liveExtras_);
 	describe(detailsToggle_, T("Dock.Details"), T("Dock.Details.Tip"));
 	connect(detailsToggle_, &Disclosure::toggled, this, [this](bool open) { setDetailsOpen(open, true); });
-	la->addWidget(detailsToggle_);
+	lx->addWidget(detailsToggle_);
 
-	details_ = new QFrame(liveActions_);
+	details_ = new QFrame(liveExtras_);
 	details_->setObjectName(QStringLiteral("detailsPanel"));
 	auto *dl = new QVBoxLayout(details_);
 	dl->setContentsMargins(14, 12, 14, 12);
@@ -439,10 +445,23 @@ QWidget *BluFoxDock::buildStreamPage()
 	raidRow_ = detailRow(T("Dock.Details.Raid"), &raidValue_, details_);
 	for (QWidget *w : {chatRow_, adRow_, momentsRow_, raidRow_})
 		dl->addWidget(w);
-	la->addWidget(details_);
-	bl->addWidget(liveActions_);
-	layout->addWidget(bottom_);
-	layout->addStretch(1);
+	lx->addWidget(details_);
+	middle->addWidget(liveExtras_);
+	column->addWidget(flow_);
+	// Room left over goes below everything, never between the parts.
+	column->addStretch(1);
+	layout->addWidget(scroll_, 1);
+
+	// Only when the column doesn't fit: the buttons, pinned under it.
+	pinBar_ = new QFrame(page);
+	pinBar_->setObjectName(QStringLiteral("pinnedBar"));
+	pinLayout_ = new QVBoxLayout(pinBar_);
+	pinLayout_->setContentsMargins(12, 12, 12, 14);
+	pinLayout_->setSpacing(0);
+	pinBar_->hide();
+	layout->addWidget(pinBar_);
+	content->installEventFilter(this);
+	page->installEventFilter(this);
 
 	// End stream asks once: the only confirm in the dock.
 	scrim_ = new QWidget(page);
@@ -543,12 +562,75 @@ void BluFoxDock::resizeEvent(QResizeEvent *event)
 	QWidget::resizeEvent(event);
 	refreshLayout();
 	if (sheet_->isVisible()) {
-		scrim_->setGeometry(streamPage_->rect().adjusted(0, band_->height(), 0, 0));
+		scrim_->setGeometry(streamPage_->rect().adjusted(0, bandBottom(), 0, 0));
 		const int h = sheet_->sizeHint().height();
-		sheet_->setGeometry(12, qMax(band_->height() + 12, (streamPage_->height() - h) / 2),
+		sheet_->setGeometry(12, qMax(bandBottom() + 12, (streamPage_->height() - h) / 2),
 				    streamPage_->width() - 24, h);
 	}
 	emit chat_->unreadChanged(chat_->unread());
+	queuePin();
+}
+
+bool BluFoxDock::eventFilter(QObject *watched, QEvent *event)
+{
+	// The column's height changed (a notice, a row, Details) or the page's.
+	if ((watched == scroll_->widget() && event->type() == QEvent::LayoutRequest) ||
+	    (watched == streamPage_ && (event->type() == QEvent::Resize || event->type() == QEvent::Show)))
+		queuePin();
+	return QWidget::eventFilter(watched, event);
+}
+
+int BluFoxDock::bandBottom() const
+{
+	// The band scrolls with the column: where its bottom is now, at least 0.
+	return qMax(0, band_->mapTo(streamPage_, QPoint(0, band_->height())).y());
+}
+
+void BluFoxDock::queuePin()
+{
+	if (pinQueued_)
+		return;
+	pinQueued_ = true;
+	QTimer::singleShot(0, this, [this] {
+		pinQueued_ = false;
+		updatePin();
+	});
+}
+
+void BluFoxDock::updatePin()
+{
+	// The buttons stay right under the list while the whole column fits, and
+	// are pinned under the scrolling column when it doesn't. Measured at the
+	// full width without a scroll bar, so the answer is the same in both states.
+	const bool hasAction = !goLive_->isHidden() || !addPlatform_->isHidden() || !liveActions_->isHidden();
+	bool pin = false;
+	if (hasAction && streamPage_->isVisible()) {
+		QLayout *column = scroll_->widget()->layout();
+		const int w = scroll_->width();
+		int need = column->hasHeightForWidth() ? column->totalHeightForWidth(w)
+						       : column->totalSizeHint().height();
+		if (pinned_)
+			need += flowLayout_->spacing() + actionBar_->sizeHint().height();
+		pin = need > streamPage_->height();
+	}
+	if (pin == pinned_) {
+		pinBar_->setVisible(pinned_);
+		return;
+	}
+	QWidget *focus = QApplication::focusWidget();
+	const bool keepFocus = focus && actionBar_->isAncestorOf(focus);
+	pinned_ = pin;
+	if (pin) {
+		flowLayout_->removeWidget(actionBar_);
+		pinLayout_->addWidget(actionBar_);
+	} else {
+		pinLayout_->removeWidget(actionBar_);
+		flowLayout_->insertWidget(flowLayout_->indexOf(emptyCard_) + 1, actionBar_);
+	}
+	actionBar_->show();
+	pinBar_->setVisible(pin);
+	if (keepFocus && focus->isVisible())
+		focus->setFocus(Qt::OtherFocusReason);
 }
 
 void BluFoxDock::keyPressEvent(QKeyEvent *event)
@@ -602,6 +684,7 @@ void BluFoxDock::refreshLayout()
 		streamColumn_->setVisible(!chatTab_);
 		chat_->setVisible(chatTab_);
 	}
+	queuePin();
 }
 
 void BluFoxDock::updateChatPolling()
@@ -724,7 +807,7 @@ void BluFoxDock::refresh()
 	refreshRows(statuses, live);
 	refreshActions(statuses, live);
 	refreshDetails(statuses);
-	scroll_->updateGeometry();
+	queuePin();
 }
 
 void BluFoxDock::refreshBand(const QVector<OutputStatus> &statuses, bool live)
@@ -946,6 +1029,7 @@ void BluFoxDock::refreshNotice(const QVector<OutputStatus> &statuses, bool live)
 		QString kind;
 		QString title;
 		QString text;
+		QString tip; // more for the tooltip and screen readers
 		std::vector<Action> actions;
 		int progress = -1;   // a bar under the text
 		bool reopen = false; // "Open OBS again" check box
@@ -1006,17 +1090,18 @@ void BluFoxDock::refreshNotice(const QVector<OutputStatus> &statuses, bool live)
 		}
 	}
 	// OBS's own stream to Twitch above Twitch's guidelines (e.g. 1440p60).
-	QString aboveKey;
+	// "Not now" hides it for that height and frame rate until OBS's video
+	// settings change or OBS restarts.
 	VideoSettings aboveVideo;
 	if (!live) {
 		for (const NamedQuality &q : qualities) {
 			if (!q.name.empty() || q.platform != Platform::Twitch)
 				continue;
+			const bool hidden = aboveDismissed_.hides(q.video);
 			if (twitchMainAboveGuidelines(q.video,
 						      OutputManager::instance().mainStream().enhancedBroadcasting)) {
 				aboveVideo = q.video;
-				aboveKey = QStringLiteral("above:%1/%2").arg(q.video.height).arg(q.video.fps);
-				if (aboveKey != cfg.twitchNoteDismissed)
+				if (!hidden)
 					issues.push_back({IssueKind::TwitchAboveGuidelines, std::string()});
 			}
 			break;
@@ -1134,14 +1219,14 @@ void BluFoxDock::refreshNotice(const QVector<OutputStatus> &statuses, bool live)
 			// The plugin never changes OBS's settings: it says what to do and
 			// opens OBS's Settings.
 			spec.kind = QStringLiteral("warn");
-			spec.title = T("Twitch.Above.Title");
-			spec.text = T("Twitch.Above.Text").arg(qualityText(aboveVideo));
+			spec.title = T("Twitch.Above.Title").arg(qualityText(aboveVideo));
+			spec.text = T("Twitch.Above.Text");
+			spec.tip = T("Twitch.Above.Tip");
 			spec.actions.push_back({T("Main.OpenSettings"), "secondary", "", QString(), [] {
 							openObsSettings();
 						}});
-			spec.actions.push_back(notNow([this, aboveKey] {
-				Config::instance().twitchNoteDismissed = aboveKey;
-				Config::instance().save();
+			spec.actions.push_back(notNow([this, aboveVideo] {
+				aboveDismissed_.dismiss(aboveVideo);
 				QTimer::singleShot(0, this, &BluFoxDock::refresh);
 			}));
 			break;
@@ -1223,7 +1308,11 @@ void BluFoxDock::refreshNotice(const QVector<OutputStatus> &statuses, bool live)
 		notice_->hide();
 		return;
 	}
-	QStringList keyParts{spec.kind, spec.title, spec.text, spec.reopen ? QStringLiteral("r") : QString(),
+	QStringList keyParts{spec.kind,
+			     spec.title,
+			     spec.text,
+			     spec.tip,
+			     spec.reopen ? QStringLiteral("r") : QString(),
 			     spec.progress >= 0 ? QStringLiteral("p") : QString()};
 	for (const Action &a : spec.actions)
 		keyParts << a.label;
@@ -1239,6 +1328,9 @@ void BluFoxDock::refreshNotice(const QVector<OutputStatus> &statuses, bool live)
 	clearLayout(notice_->extra()->layout());
 	noticeBar_ = nullptr;
 	notice_->set(spec.kind.toLatin1().constData(), spec.title, spec.text, colors_);
+	notice_->setToolTip(spec.tip);
+	if (!spec.tip.isEmpty())
+		notice_->setAccessibleDescription(spec.text + QLatin1Char(' ') + spec.tip);
 	notice_->extra()->setVisible(spec.progress >= 0 || spec.reopen);
 	if (spec.progress >= 0) {
 		noticeBar_ = new QProgressBar(notice_->extra());
@@ -1358,6 +1450,7 @@ void BluFoxDock::refreshActions(const QVector<OutputStatus> &statuses, bool live
 	}
 
 	liveActions_->setVisible(live);
+	liveExtras_->setVisible(live);
 	// Clip and Marker stay hidden until they can work.
 	clip_->setVisible(live && signedIn && summary.valid && summary.canClip);
 	marker_->setVisible(live && signedIn && summary.valid && summary.canMarker);
@@ -1517,13 +1610,13 @@ void BluFoxDock::askEndStream()
 	sheetText_->setText(text);
 	sheet_->setAccessibleDescription(sheetTitle_->text() + QLatin1Char(' ') + text);
 	focusBeforeSheet_ = QApplication::focusWidget();
-	scrim_->setGeometry(streamPage_->rect().adjusted(0, band_->height(), 0, 0));
+	scrim_->setGeometry(streamPage_->rect().adjusted(0, bandBottom(), 0, 0));
 	scrim_->show();
 	scrim_->raise();
 	const int w = streamPage_->width() - 24;
 	sheet_->setFixedWidth(w);
 	const int h = sheet_->sizeHint().height();
-	sheet_->setGeometry(12, qMax(band_->height() + 12, (streamPage_->height() - h) / 2), w, h);
+	sheet_->setGeometry(12, qMax(bandBottom() + 12, (streamPage_->height() - h) / 2), w, h);
 	sheet_->show();
 	sheet_->raise();
 	// Keep streaming is the easy way out, so it has the focus.

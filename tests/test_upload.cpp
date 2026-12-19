@@ -71,6 +71,39 @@ int main()
 		CHECK(!twitchMainAboveGuidelines(v, false));
 	}
 
+	// "Not now" on that note: per height and frame rate, until OBS changes
+	{
+		VideoSettings q1440;
+		q1440.height = 1440;
+		q1440.fps = 60;
+		VideoSettings q1080 = q1440;
+		q1080.height = 1080;
+		VideoSettings q1440at30 = q1440;
+		q1440at30.fps = 30;
+		VideoSettings unread;
+
+		QualityNoteDismissal d;
+		CHECK(!d.active());
+		CHECK(!d.hides(q1440)); // nothing dismissed yet
+		d.dismiss(q1440);
+		CHECK(d.active());
+		CHECK(d.hides(q1440));
+		CHECK(d.hides(q1440));  // stays hidden on every check
+		CHECK(d.hides(unread)); // OBS not read yet: no change
+		CHECK(d.hides(q1440));
+		CHECK(!d.hides(q1440at30)); // another frame rate is a change
+		CHECK(!d.active());
+		CHECK(!d.hides(q1440)); // and back again: the note shows again
+
+		d.dismiss(q1440);
+		CHECK(!d.hides(q1080)); // lowered: over
+		CHECK(!d.hides(q1440)); // raised again later: shows again
+
+		d.dismiss(unread); // a dismissal without a setting hides nothing
+		CHECK(!d.active());
+		CHECK(!d.hides(q1440));
+	}
+
 	// Nothing left to lower
 	const auto none = assessUpload(
 		{load("Twitch", Platform::Twitch, 6000, 1080, true), load("Kick", Platform::Kick, 3000, 720)}, 3000);

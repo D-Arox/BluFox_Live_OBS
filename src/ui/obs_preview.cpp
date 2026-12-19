@@ -106,6 +106,20 @@ void SourcePreview::createDisplay()
 	display_ = obs_display_create(&info, 0x141a2c);
 	if (display_)
 		obs_display_add_draw_callback(display_, &SourcePreview::draw, this);
+	// Moved to a screen with another scaling (125 %, 150 %): OBS's surface
+	// follows in device pixels, or it would be drawn too small or too large.
+	if (QWindow *w = windowHandle(); w && !screenHooked_) {
+		screenHooked_ = true;
+		connect(w, &QWindow::screenChanged, this, [this] { syncDisplaySize(); });
+	}
+}
+
+void SourcePreview::syncDisplaySize()
+{
+	if (!display_)
+		return;
+	const qreal dpr = devicePixelRatioF();
+	obs_display_resize(display_, uint32_t(std::lround(width() * dpr)), uint32_t(std::lround(height() * dpr)));
 }
 
 void SourcePreview::destroyDisplay()
@@ -156,9 +170,7 @@ void SourcePreview::resizeEvent(QResizeEvent *e)
 {
 	QWidget::resizeEvent(e);
 	if (display_) {
-		const qreal dpr = devicePixelRatioF();
-		obs_display_resize(display_, uint32_t(std::lround(width() * dpr)),
-				   uint32_t(std::lround(height() * dpr)));
+		syncDisplaySize();
 	} else if (weak_ && isVisible()) {
 		createDisplay();
 	}

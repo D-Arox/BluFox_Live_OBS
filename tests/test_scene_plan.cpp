@@ -287,5 +287,18 @@ int main()
 	testOverlayChoice();
 	testCombinedChatNeverPlaced();
 	testPlacedRect();
+	// Why the overlays didn't load: each answer of GET /api/v1/obs/layout
+	CHECK(layoutError(200, true, "") == LayoutError::None);
+	CHECK(layoutError(200, false, "") == LayoutError::Unreachable); // not a layout
+	CHECK(layoutError(404, false, "") == LayoutError::NotOnServer); // endpoint not deployed
+	CHECK(layoutError(0, false, "") == LayoutError::Unreachable);   // no answer at all
+	CHECK(layoutError(-1, false, "") == LayoutError::Unreachable);
+	CHECK(layoutError(500, false, "") == LayoutError::Unreachable);
+	CHECK(layoutError(502, false, "") == LayoutError::Unreachable);
+	CHECK(layoutError(401, false, "") == LayoutError::NeedsReconnect);
+	CHECK(layoutError(403, false, "insufficient_scope") == LayoutError::NeedsReconnect);
+	CHECK(layoutError(403, false, "forbidden") == LayoutError::NotAllowed);
+	CHECK(layoutError(403, false, "") == LayoutError::NotAllowed);
+
 	TEST_MAIN_END();
 }
