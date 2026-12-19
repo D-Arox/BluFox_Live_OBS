@@ -76,18 +76,15 @@ void SceneSync::fetch(std::function<void(bool)> done)
 	BluFoxApi::instance().fetchLayout(this, [this, done](int status, const QByteArray &body) {
 		inFlight_ = false;
 		Layout parsed;
-		if (status == 200 && parseLayout(body, parsed)) {
+		const bool ok = status == 200 && parseLayout(body, parsed);
+		const std::string code =
+			status == 403 ? QJsonDocument::fromJson(body).object()["error"].toString().toStdString()
+				      : std::string();
+		error_ = layoutError(status, ok, code);
+		if (ok) {
 			layout_ = parsed;
 			hasLayout_ = true;
-			error_ = LayoutError::None;
 			onLayout();
-		} else if (status == 403) {
-			const QJsonObject o = QJsonDocument::fromJson(body).object();
-			error_ = o["error"].toString() == QLatin1String("insufficient_scope")
-					 ? LayoutError::NeedsReconnect
-					 : LayoutError::NotAllowed;
-		} else {
-			error_ = LayoutError::Unreachable;
 		}
 		emit changed();
 		if (done)

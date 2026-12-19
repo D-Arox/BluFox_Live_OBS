@@ -7,7 +7,7 @@
 // Where it may connect (nothing else, https on port 443 only):
 //   api.github.com          the release's asset list and notes
 //   github.com              /D-Arox/BluFox_Live_OBS/releases/download/<tag>/<file>
-//   objects.githubusercontent.com   the one redirect GitHub answers with
+//   objects.githubusercontent.com or release-assets.githubusercontent.com   the one redirect GitHub answers with
 // Nothing runs unless the checksum matches. Never while streaming or
 // recording.
 #pragma once

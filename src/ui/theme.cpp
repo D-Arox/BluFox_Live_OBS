@@ -229,8 +229,8 @@ QString sharedRules()
 %R QPushButton[h="34"] { min-height: 30px; padding: 0 14px; }
 %R QPushButton[h="32"] { min-height: 28px; padding: 0 12px; font-size: 14px; }
 %R QAbstractButton { outline: none; }
-%R QPushButton[kind]:focus { border: 2px solid @focus; }
-%R QPushButton[kind="link"]:focus { border: 0; background: @raised; }
+%R QPushButton[kind][keyFocus="true"] { border: 2px solid @focus; }
+%R QPushButton[kind="link"][keyFocus="true"] { border: 0; background: @raised; }
 %R QToolButton:focus { border: 2px solid @focus; }
 
 %R QFrame#platformList, %R QFrame#card, %R QFrame#detailsPanel, %R QFrame#groupBody, %R QFrame#advBody { background: @base; border-radius: 10px; border: 0; }
@@ -334,23 +334,23 @@ QString dockStyleSheet(const ThemeColors &c)
 %R QFrame#statusBand[live="true"] QLabel#bigState { color: @onLive; }
 %R QLabel#bandSub { font-size: 13px; color: @t2; }
 %R QFrame#statusBand[live="true"] QLabel#bandSub { color: @liveSub; }
-%R QToolButton#more { background: transparent; border: 0; border-radius: 8px; min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px; }
+%R QToolButton#more { background: transparent; border: 2px solid transparent; border-radius: 8px; min-width: 26px; max-width: 26px; min-height: 26px; max-height: 26px; }
 %R QToolButton#more::menu-indicator { image: none; width: 0; }
 %R QToolButton#more:hover { background: @raised; }
 %R QFrame#statusBand[live="true"] QToolButton#more { background: @liveMore; }
-%R QToolButton#more:focus { border: 2px solid @focus; }
-%R QFrame#statusBand[live="true"] QToolButton#more:focus { border: 2px solid @onLive; }
+%R QToolButton#more[keyFocus="true"] { border: 2px solid @focus; }
+%R QFrame#statusBand[live="true"] QToolButton#more[keyFocus="true"] { border: 2px solid @onLive; }
 
 %R QFrame#tabs { border: 0; border-bottom: 1px solid @line; }
 %R QPushButton#tab { background: transparent; border: 0; border-bottom: 2px solid transparent; color: @t3; font-size: 14px; font-weight: 600; min-height: 38px; }
 %R QPushButton#tab:checked { color: @t; font-weight: 700; border-bottom: 2px solid @ember; }
 %R QPushButton#tab:hover { color: @t; }
-%R QPushButton#tab:focus { background: @raised; }
+%R QPushButton#tab[keyFocus="true"] { background: @raised; }
 %R QLabel#badge { background: @raised; color: @t; border-radius: 10px; font-size: 12px; font-weight: 700; min-width: 22px; max-height: 20px; min-height: 20px; padding: 0 6px; }
 
 %R QPushButton#connectLine { background: transparent; border: 1px dashed @buttonBorder; border-radius: 8px; min-height: 44px; text-align: left; padding: 0; }
 %R QPushButton#connectLine:hover { background: @base; }
-%R QPushButton#connectLine:focus { border: 2px solid @focus; }
+%R QPushButton#connectLine[keyFocus="true"] { border: 2px solid @focus; }
 %R QLabel#connectTitle { font-size: 14px; font-weight: 600; color: @t; }
 
 %R QWidget#scrim { background: @scrim; }
@@ -372,6 +372,7 @@ QString dockStyleSheet(const ThemeColors &c)
 %R QLabel#layoutTitle { font-size: 15px; font-weight: 700; color: @t; }
 %R QLabel#layoutText { font-size: 13px; color: @t2; }
 %R QFrame#wideColumn { border: 0; border-right: 1px solid @line; }
+%R QFrame#pinnedBar { background: @bg; border: 0; border-top: 1px solid @line; }
 %R QLabel#feedback { font-size: 13px; color: @t2; }
 )");
 	return fill(s, c, QStringLiteral("#blufoxLiveDock"));
@@ -423,14 +424,14 @@ QString dialogStyleSheet(const ThemeColors &c, const QString &rootName)
 %R QLabel#keysNote { font-size: 13px; color: @t3; }
 %R QCheckBox#plainCheck { color: @t; font-size: 14px; spacing: 8px; }
 
-%R QPushButton#sceneTile { background: @base; border: 1px solid @buttonBorder; border-radius: 12px; padding: 0; text-align: left; min-height: 111px; }
+%R QPushButton#sceneTile { background: @base; border: 1px solid @buttonBorder; border-radius: 12px; padding: 0; text-align: left; }
 %R QPushButton#sceneTile:checked { border: 2px solid @ember; }
-%R QPushButton#sceneTile:focus { border: 2px solid @focus; }
+%R QPushButton#sceneTile[keyFocus="true"] { border: 2px solid @focus; }
 %R QLabel#tileLabel { font-size: 14px; font-weight: 600; color: @t; }
 %R QPushButton#sceneTab { background: transparent; border: 1px solid transparent; border-radius: 8px; min-height: 36px; color: @t2; font-size: 14px; font-weight: 600; padding: 0 8px; }
 %R QPushButton#sceneTab:checked { background: @raised; border-color: @buttonBorder; color: @t; }
 %R QPushButton#sceneTab:hover { color: @t; }
-%R QPushButton#sceneTab:focus { border: 2px solid @focus; }
+%R QPushButton#sceneTab[keyFocus="true"] { border: 2px solid @focus; }
 %R QLabel#devLabel { font-size: 15px; font-weight: 600; color: @t; }
 %R QLabel#buildLine { font-size: 15px; font-weight: 500; color: @t; }
 %R QLabel#buildLine[state="todo"] { color: @t3; }

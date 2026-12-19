@@ -52,7 +52,7 @@ std::string releaseAssetUrl(std::string_view tag, std::string_view asset);
 // repository exactly as releaseAssetUrl builds it.
 bool isReleaseDownloadUrl(std::string_view url);
 // The only redirect a download may follow: GitHub's file storage
-// (https://objects.githubusercontent.com/...), port 443.
+// (https://objects.githubusercontent.com/... or https://release-assets.githubusercontent.com/...), port 443.
 bool isReleaseRedirectUrl(std::string_view url);
 
 // ---------------------------------------------------------------------------

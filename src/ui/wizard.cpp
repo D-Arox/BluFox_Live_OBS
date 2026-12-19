@@ -880,8 +880,10 @@ void SetupWizard::showResult(bool measured, SpeedResult result, const QString &f
 		if (!twitchMainAboveGuidelines(plan.front().video, main.enhancedBroadcasting))
 			return;
 		auto *note = new Notice(pg);
-		note->set("warn", T("Twitch.Above.Title"), T("Twitch.Above.Text").arg(quality(plan.front().video)),
+		note->set("warn", T("Twitch.Above.Title").arg(quality(plan.front().video)), T("Twitch.Above.Text"),
 			  colors_);
+		note->setToolTip(T("Twitch.Above.Tip"));
+		note->setAccessibleDescription(T("Twitch.Above.Text") + QLatin1Char(' ') + T("Twitch.Above.Tip"));
 		auto *open = makeButton(T("Main.OpenSettings"), "secondary", 34, note);
 		open->setToolTip(T("Main.OpenSettings.Tip"));
 		connect(open, &QPushButton::clicked, this, [] { openObsSettings(); });

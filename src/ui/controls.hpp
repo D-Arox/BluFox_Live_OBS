@@ -48,6 +48,11 @@ private:
 	bool on_ = false;
 };
 
+// The same rule for a button drawn by the style sheet: it carries
+// keyFocus="true" only while it has keyboard focus, and the style sheet draws
+// its ring from [keyFocus="true"] instead of :focus.
+void keyboardFocusRing(QWidget *w);
+
 // The board's switch: a 44 x 26 track with a 20 px knob. A QCheckBox
 // underneath, so keyboards and screen readers get a normal check box.
 class Switch : public QCheckBox {
@@ -159,7 +164,15 @@ public:
 	void clearActions();
 	QWidget *extra() { return extra_; }
 
+protected:
+	bool event(QEvent *e) override;
+	void resizeEvent(QResizeEvent *e) override;
+
 private:
+	// The buttons side by side while they fit, one under the other when
+	// the notice is too narrow (a dock at 320 px, longer languages).
+	void fitActions();
+
 	QLabel *icon_;
 	QLabel *title_;
 	QLabel *text_;

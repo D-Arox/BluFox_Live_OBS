@@ -299,4 +299,17 @@ PlanResult planScenes(const PlanInput &in)
 	return result;
 }
 
+LayoutError layoutError(int status, bool parsed, std::string_view errorCode)
+{
+	if (status == 200)
+		return parsed ? LayoutError::None : LayoutError::Unreachable;
+	if (status == 401)
+		return LayoutError::NeedsReconnect;
+	if (status == 403)
+		return errorCode == "insufficient_scope" ? LayoutError::NeedsReconnect : LayoutError::NotAllowed;
+	if (status == 404)
+		return LayoutError::NotOnServer;
+	return LayoutError::Unreachable;
+}
+
 } // namespace blufox

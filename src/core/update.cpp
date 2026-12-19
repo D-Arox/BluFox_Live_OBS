@@ -147,7 +147,9 @@ bool isReleaseDownloadUrl(std::string_view url)
 
 bool isReleaseRedirectUrl(std::string_view url)
 {
-	static const std::vector<std::string> storage{"objects.githubusercontent.com"};
+	// GitHub serves release files from either host, depending on region and rollout.
+	static const std::vector<std::string> storage{"objects.githubusercontent.com",
+						      "release-assets.githubusercontent.com"};
 	return isAllowedHttpsUrl(url, storage);
 }
 

@@ -114,6 +114,10 @@ void testUrls()
 
 	CHECK(isReleaseRedirectUrl("https://objects.githubusercontent.com/github-production-release-asset-2e65be/1/2"
 				   "?X-Amz-Algorithm=AWS4-HMAC-SHA256&response-content-disposition=attachment"));
+	CHECK(isReleaseRedirectUrl(
+		"https://release-assets.githubusercontent.com/github-production-release-asset/1498396996/abc"));
+	CHECK(!isReleaseRedirectUrl("http://release-assets.githubusercontent.com/x"));
+	CHECK(!isReleaseRedirectUrl("https://release-assets.githubusercontent.com.evil.example/x"));
 	CHECK(!isReleaseRedirectUrl("http://objects.githubusercontent.com/x"));
 	CHECK(!isReleaseRedirectUrl("https://objects.githubusercontent.com:8443/x"));
 	CHECK(!isReleaseRedirectUrl("https://evil.example/objects.githubusercontent.com/x"));

@@ -16,10 +16,12 @@
 #include "../scenes/obs_scenes.hpp"
 
 #include <QComboBox>
+#include <QGridLayout>
 #include <QDialog>
 #include <QLabel>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QStackedWidget>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -43,6 +45,8 @@ protected:
 	void closeEvent(QCloseEvent *e) override;
 	void reject() override;
 	void showEvent(QShowEvent *e) override;
+	void resizeEvent(QResizeEvent *e) override;
+	bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
 	explicit SceneBuilderDialog(QWidget *parent);
@@ -53,6 +57,14 @@ private:
 	QWidget *page(QVBoxLayout **layout);
 	void buildStepBar();
 	void showPage(Page p);
+	// Sizes the dialog to the page: its full height when the screen allows,
+	// otherwise the page scrolls (a page with a live preview only when even
+	// its smallest preview doesn't fit).
+	void fitToPage();
+	void reflowTiles(int width);
+	void reflowToScroll();
+	int pageHeight(int width) const;
+	int chromeHeight() const;
 	void applyTheme();
 	void refreshTiles();
 	void fillDevices();
@@ -75,7 +87,9 @@ private:
 	QFrame *stepBar_;
 	QFrame *stepBars_[3];
 	QLabel *stepLabels_[3];
+	QScrollArea *scroll_;
 	QStackedWidget *pages_;
+	bool fitted_ = false;
 	QWidget *pageWidgets_[7];
 	QFrame *footer_;
 	QPushButton *leftBtn_;
@@ -91,6 +105,9 @@ private:
 		QLabel *name;
 	};
 	std::vector<Tile> tiles_;
+	QWidget *tilesHost_;
+	QGridLayout *tilesGrid_;
+	int tileColumns_ = 0;
 
 	// Devices
 	QComboBox *camera_;

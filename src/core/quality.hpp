@@ -175,6 +175,23 @@ UploadAssessment assessUpload(const std::vector<OutputLoad> &outputs, int upload
 // Enhanced Broadcasting, where Twitch sets the qualities itself.
 bool twitchMainAboveGuidelines(const VideoSettings &main, bool enhancedBroadcasting);
 
+// "Not now" on that note: hidden for the height and frame rate it was
+// dismissed at, until OBS's video settings change. Kept in memory only, so
+// the note comes back when OBS restarts. A setting not read yet (height 0)
+// changes nothing.
+class QualityNoteDismissal {
+public:
+	void dismiss(const VideoSettings &v);
+	// Call on every check with OBS's current setting: true while the note
+	// stays hidden. A different setting ends the dismissal for good.
+	bool hides(const VideoSettings &current);
+	bool active() const { return height_ > 0; }
+
+private:
+	int height_ = 0;
+	int fps_ = 0;
+};
+
 // ---------------------------------------------------------------------------
 // Extra encoder load, shown before going live
 
