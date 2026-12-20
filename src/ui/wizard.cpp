@@ -986,6 +986,10 @@ void SetupWizard::showResult(bool measured, SpeedResult result, const QString &f
 	else
 		how = T("Wizard.Result.How.Encoder").arg(carried);
 	resultLayout_->addWidget(makeLabel(how, "p", pg, true));
+	resultLayout_->addWidget(makeLabel(SpeedTest::instance().source() == SpeedTestSource::BluFox
+						   ? T("Wizard.Result.Method.BluFox")
+						   : T("Wizard.Result.Method.Twitch"),
+					   "note", pg, true));
 
 	if (n == 0) {
 		resultLayout_->addWidget(makeLabel(T("Wizard.Result.NoneOn"), "p", pg, true));

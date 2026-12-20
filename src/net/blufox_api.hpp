@@ -13,6 +13,7 @@
 #include <QTimer>
 #include <QVector>
 
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -96,6 +97,16 @@ public:
 	// status (0: no answer) and the body; 401 signs out as everywhere else.
 	// The body carries overlay links with a personal key: never log it.
 	void fetchLayout(QObject *context, std::function<void(int status, const QByteArray &body)> done);
+
+	// The internet check against BluFox's server (docs/API.md): POST
+	// speedtest/<path> with no body. 'done' gets the status (0: no answer)
+	// and the body; 401 signs out as everywhere else.
+	void speedtestPost(const std::string &path, QObject *context,
+			   std::function<void(int status, const QByteArray &body)> done);
+	// Where its test data goes: ".../speedtest/<testId>/chunk?step=".
+	std::string speedtestChunkUrl(const std::string &testId) const;
+	// A copy of the token for the test's upload thread (it wipes its copy).
+	std::string speedtestToken() const { return token_; }
 
 	void shutdown();
 

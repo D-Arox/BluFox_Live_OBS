@@ -63,7 +63,7 @@ long long speedTestDurationMs(size_t steps)
 	return steps == 0 ? 0 : speedTestStepEndMs(steps - 1);
 }
 
-SpeedTestSource pickSpeedTestSource(const SpeedTestPlan &plan, SpeedTestBlock &block)
+SpeedTestSource pickTwitchSpeedTestSource(const SpeedTestPlan &plan, SpeedTestBlock &block)
 {
 	block = SpeedTestBlock::None;
 	if (!plan.mainIsTwitch && !plan.destinationIsTwitch) {
@@ -80,6 +80,18 @@ SpeedTestSource pickSpeedTestSource(const SpeedTestPlan &plan, SpeedTestBlock &b
 		return SpeedTestSource::Destination;
 	block = SpeedTestBlock::NotTwitchHost;
 	return SpeedTestSource::None;
+}
+
+SpeedTestSource pickSpeedTestSource(const SpeedTestPlan &plan, SpeedTestBlock &block)
+{
+	if (!plan.blufoxSignedIn)
+		return pickTwitchSpeedTestSource(plan, block);
+	block = SpeedTestBlock::None;
+	if (plan.anythingLive) {
+		block = SpeedTestBlock::Live;
+		return SpeedTestSource::None;
+	}
+	return SpeedTestSource::BluFox;
 }
 
 std::vector<SpeedStep> speedTestSteps(const std::vector<SpeedSample> &samples)
@@ -136,13 +148,18 @@ bool speedTestShouldStepUp(const SpeedStep &step)
 
 SpeedResult evaluateSpeedTest(const std::vector<SpeedSample> &samples)
 {
+	return evaluateSpeedSteps(speedTestSteps(samples));
+}
+
+SpeedResult evaluateSpeedSteps(const std::vector<SpeedStep> &steps)
+{
 	SpeedResult result;
 	long long measuredMs = 0;
 	int best = 0;
 	int topCleanTarget = 0;
 	bool limited = false;
 	int limitedKbps = 0;
-	for (const SpeedStep &step : speedTestSteps(samples)) {
+	for (const SpeedStep &step : steps) {
 		if (step.windowMs <= 0)
 			continue;
 		measuredMs += step.windowMs;
@@ -169,6 +186,69 @@ SpeedResult evaluateSpeedTest(const std::vector<SpeedSample> &samples)
 	result.reachedCeiling = !limited && topCleanTarget >= kSpeedTestCeilingKbps;
 	result.suggestedUploadKbps = (result.measuredKbps / 100) * 100;
 	return result;
+}
+
+void applyServerTimings(std::vector<SpeedStep> &steps, const std::vector<ServerStep> &server)
+{
+	for (const ServerStep &s : server) {
+		if (s.step < 0 || static_cast<size_t>(s.step) >= steps.size() || s.kbps <= 0)
+			continue;
+		SpeedStep &step = steps[static_cast<size_t>(s.step)];
+		if (step.windowMs <= 0)
+			continue;
+		const long long client = step.carriedKbps;
+		if (static_cast<long long>(s.kbps) * 100 < static_cast<long long>(step.targetKbps) * 80 &&
+		    static_cast<long long>(s.kbps) * 100 < client * 85)
+			step.congested = true;
+		step.carriedKbps = std::min(step.carriedKbps, s.kbps);
+	}
+}
+
+long long speedTestChunkBytes(int kbps, long long serverMaxBytes)
+{
+	const long long cap = serverMaxBytes > 0 ? serverMaxBytes : 4LL * 1024 * 1024;
+	const long long halfSecond = static_cast<long long>(std::max(0, kbps)) * 1000 / 8 / 2;
+	return std::clamp<long long>(halfSecond, std::min<long long>(64 * 1024, cap), cap);
+}
+
+void SpeedPacer::setRate(int kbps)
+{
+	kbps_ = std::max(0, kbps);
+}
+
+void SpeedPacer::advance(long long nowMs)
+{
+	if (lastMs_ < 0 || nowMs < lastMs_) {
+		lastMs_ = nowMs;
+		return;
+	}
+	const double seconds = static_cast<double>(nowMs - lastMs_) / 1000.0;
+	lastMs_ = nowMs;
+	const double bytesPerSecond = kbps_ * 1000.0 / 8.0;
+	frames_ += seconds * kFps;
+	ready_ += seconds * bytesPerSecond;
+	const double cap = bytesPerSecond * kDropAfterSeconds;
+	if (ready_ > cap && bytesPerSecond > 0) {
+		// Waited too long: dropped, counted in frames of this rate.
+		dropped_ += (ready_ - cap) / (bytesPerSecond / kFps);
+		ready_ = cap;
+	}
+}
+
+long long SpeedPacer::take(long long want)
+{
+	if (want <= 0 || ready_ < 1.0)
+		return 0;
+	const long long n = std::min<long long>(want, static_cast<long long>(ready_));
+	ready_ -= static_cast<double>(n);
+	sent_ += static_cast<unsigned long long>(n);
+	return n;
+}
+
+double SpeedPacer::congestion() const
+{
+	const double cap = kbps_ * 1000.0 / 8.0 * kDropAfterSeconds;
+	return cap > 0 ? std::clamp(ready_ / cap, 0.0, 1.0) : 0.0;
 }
 
 SpeedMessage speedTestMessage(const SpeedResult &result, int neededKbps)

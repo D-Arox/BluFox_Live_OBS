@@ -55,6 +55,9 @@ enum class SpeedTestBlock {
 };
 
 struct SpeedTestPlan {
+	// Signed in to BluFox: the test uploads to BluFox's own server, which
+	// works for everyone (no Twitch key needed).
+	bool blufoxSignedIn = false;
 	bool mainIsTwitch = false;
 	std::string mainServer; // OBS's own stream server
 	bool destinationIsTwitch = false;
@@ -62,11 +65,22 @@ struct SpeedTestPlan {
 	bool anythingLive = false;
 };
 
-enum class SpeedTestSource { None, MainStream, Destination };
+enum class SpeedTestSource {
+	None,
+	BluFox,      // random test data to BluFox's server (the default when signed in)
+	MainStream,  // Twitch's bandwidth test with OBS's own Twitch key
+	Destination, // Twitch's bandwidth test with a Twitch platform added here
+};
 
-// Picks what to test against: OBS's own stream when it is Twitch, otherwise a
-// Twitch platform added here. 'block' says why nothing can be used.
+// Picks what to test against: BluFox's server when signed in; otherwise
+// (or as the fallback when BluFox can't be reached) Twitch's bandwidth test
+// with OBS's own stream when it is Twitch, else a Twitch platform added here.
+// Never while anything is live. 'block' says why nothing can be used.
 SpeedTestSource pickSpeedTestSource(const SpeedTestPlan &plan, SpeedTestBlock &block);
+// The Twitch test only: what to fall back to when BluFox's server can't be
+// reached. Never both at once: the fallback starts only when the BluFox test
+// never got going.
+SpeedTestSource pickTwitchSpeedTestSource(const SpeedTestPlan &plan, SpeedTestBlock &block);
 
 // One reading of the test stream, taken every half second.
 struct SpeedSample {
@@ -122,6 +136,60 @@ struct SpeedResult {
 // Needs at least 5 seconds of measured readings. Steps after the first one
 // that was not clean are ignored.
 SpeedResult evaluateSpeedTest(const std::vector<SpeedSample> &samples);
+SpeedResult evaluateSpeedSteps(const std::vector<SpeedStep> &steps);
+
+// ---------------------------------------------------------------------------
+// The BluFox server test
+
+// What BluFox's server saw of one step: every chunk of it, from the first
+// byte of the first one to the last byte of the last one.
+struct ServerStep {
+	int step = 0; // index into the ladder
+	int kbps = 0; // 0: too short to time
+};
+
+// The server's timings are the truth about what arrived: a step's carried
+// rate is never more than the server measured (data that sat in the PC's
+// send buffers doesn't count). A step the server got far less of than the
+// plugin handed over (below 80 % of its rate and below 85 % of what the
+// plugin counted) was congested: the line didn't carry it.
+void applyServerTimings(std::vector<SpeedStep> &steps, const std::vector<ServerStep> &server);
+
+// The size of one upload request at 'kbps': half a second of data, at least
+// 64 KiB, at most 'serverMaxBytes' (what the server allows, <= 0: 4 MiB).
+long long speedTestChunkBytes(int kbps, long long serverMaxBytes);
+
+// Paces the upload like a stream: 'kbps' worth of data becomes ready to send
+// every moment, 30 "frames" a second. Data the line hasn't taken for longer
+// than 0.7 s (OBS's own drop threshold) is dropped like OBS drops frames, and
+// the backlog is the congestion. So the BluFox test's readings mean the same
+// as the Twitch test's and go through the same evaluation.
+class SpeedPacer {
+public:
+	static constexpr double kFps = 30.0;
+	static constexpr double kDropAfterSeconds = 0.7;
+
+	void setRate(int kbps);
+	// Time passes: more data becomes ready; what waited too long is dropped.
+	void advance(long long nowMs);
+	// The connection takes up to 'want' bytes; returns how many it may send.
+	long long take(long long want);
+
+	int rateKbps() const { return kbps_; }
+	unsigned long long sentBytes() const { return sent_; }
+	int droppedFrames() const { return static_cast<int>(dropped_); }
+	int totalFrames() const { return static_cast<int>(frames_); }
+	// 0..1: how full the backlog is (1: data is being dropped).
+	double congestion() const;
+
+private:
+	int kbps_ = 0;
+	long long lastMs_ = -1;
+	double ready_ = 0.0; // bytes ready and not sent yet
+	double dropped_ = 0.0;
+	double frames_ = 0.0;
+	unsigned long long sent_ = 0;
+};
 
 // What the result screen says, for platforms that need 'neededKbps' together.
 // Only a Limited result (drops or congestion) can say "too slow" or "tight":

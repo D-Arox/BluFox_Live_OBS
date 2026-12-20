@@ -73,18 +73,25 @@ chat is open in a visible dock.
 
 ### The upload test
 
-The setup can measure your upload. It never uses a third-party speed test service. When you click
-**Measure my upload with Twitch**, the plugin sends a test stream of up to 26 seconds to your own Twitch ingest server
-with your Twitch stream key plus `?bandwidthtest=true` (Twitch's bandwidth test mode: Twitch takes the video and does
-not show it on your channel). Its bitrate steps up from what your platforms need to at most 50 Mbit/s and stops at the
-first step your line can't carry cleanly. It uses OBS's own stream settings when they are Twitch, otherwise a Twitch
-platform you added here.
+The setup can measure your upload. It never uses a third-party speed test service, and it never runs while anything
+is live (a stream that starts ends it at once). It ramps up like this: it starts at what your platforms need together,
+steps up by half every 3 seconds while the line keeps up, to at most 50 Mbit/s, and stops at the first step your line
+can't carry cleanly (26 seconds at most).
 
-- It only runs against Twitch's own ingest servers (`*.twitch.tv`, `*.contribute.live-video.net`), because on any
-  other server a test would be a real, public stream.
-- It only runs while nothing is live, and stops at once if a stream starts: the same key would end a running stream.
-- The key goes only to that Twitch server, as for a normal stream, and is wiped from the plugin's memory afterwards.
-  Nothing about the test goes to BluFox.
+**With BluFox (the default when the plugin is connected to BluFox).** The plugin uploads random test data to BluFox's
+own server (`api.blufox-studio.com`, the same host and token rules as every BluFox request: https only, no redirects).
+The server counts how fast it arrives and discards it immediately; nothing of it is stored or logged, and your IP
+address is used only to limit how often the check can run. No stream key is involved, so this works without Twitch.
+
+**With Twitch (when the plugin isn't connected, or BluFox's server can't be reached).** The plugin sends a test stream
+to your own Twitch ingest server with your Twitch stream key plus `?bandwidthtest=true` (Twitch's bandwidth test mode:
+Twitch takes the video and does not show it on your channel). It uses OBS's own stream settings when they are Twitch,
+otherwise a Twitch platform you added here. Only one of the two runs, never both.
+
+- The Twitch test only runs against Twitch's own ingest servers (`*.twitch.tv`, `*.contribute.live-video.net`),
+  because on any other server a test would be a real, public stream.
+- The Twitch key goes only to that Twitch server, as for a normal stream, and is wiped from the plugin's memory
+  afterwards. Nothing about the Twitch test goes to BluFox.
 - You can always type your upload in yourself instead.
 
 ### Stream keys never go to BluFox

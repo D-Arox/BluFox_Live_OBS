@@ -68,6 +68,45 @@ static Ramp ramp(int plannedKbps, int lineKbps, int encoderKbps = 0, double cong
 	return r;
 }
 
+// The BluFox server test: the pacer makes 'target' ready like a stream, a
+// line of 'lineKbps' takes what it can every 5 ms (as libcurl does when the
+// socket is writable), readings every 500 ms, the same ramp as the plugin.
+static Ramp serverRamp(int plannedKbps, int lineKbps)
+{
+	Ramp r;
+	const std::vector<int> ladder = speedTestLadder(plannedKbps);
+	SpeedPacer pacer;
+	size_t step = 0;
+	pacer.setRate(ladder[0]);
+	pacer.advance(0);
+	double lineCredit = 0.0;
+	for (long long ms = 5;; ms += 5) {
+		pacer.advance(ms);
+		lineCredit += lineKbps * 1000.0 / 8.0 * 0.005;
+		const long long took = pacer.take(static_cast<long long>(lineCredit));
+		lineCredit = std::min(lineCredit - static_cast<double>(took), lineKbps * 1000.0 / 8.0 * 0.05);
+		if (ms % 500 != 0)
+			continue;
+		SpeedSample s;
+		s.ms = ms;
+		s.bytes = pacer.sentBytes();
+		s.droppedFrames = pacer.droppedFrames();
+		s.totalFrames = pacer.totalFrames();
+		s.congestion = pacer.congestion();
+		s.targetKbps = ladder[step];
+		r.samples.push_back(s);
+		if (ms < speedTestStepEndMs(step))
+			continue;
+		const std::vector<SpeedStep> steps = speedTestSteps(r.samples);
+		if (step + 1 >= ladder.size() || !speedTestShouldStepUp(steps.back()))
+			break;
+		++step;
+		pacer.setRate(ladder[step]);
+	}
+	r.steps = step + 1;
+	return r;
+}
+
 int main()
 {
 	// Only Twitch's own ingest servers
@@ -135,6 +174,26 @@ int main()
 	plan.destinationIsTwitch = true;
 	plan.destinationServer = "rtmp://live.twitch.tv/app";
 	CHECK(pickSpeedTestSource(plan, block) == SpeedTestSource::Destination && block == SpeedTestBlock::None);
+
+	// Signed in to BluFox: BluFox's server for everyone, also without Twitch;
+	// never while live. The Twitch test stays the fallback.
+	{
+		SpeedTestPlan p;
+		p.blufoxSignedIn = true;
+		CHECK(pickSpeedTestSource(p, block) == SpeedTestSource::BluFox && block == SpeedTestBlock::None);
+		CHECK(pickTwitchSpeedTestSource(p, block) == SpeedTestSource::None &&
+		      block == SpeedTestBlock::NoTwitch);
+		p.mainIsTwitch = true;
+		p.mainServer = "rtmp://live.twitch.tv/app";
+		CHECK(pickSpeedTestSource(p, block) == SpeedTestSource::BluFox);
+		CHECK(pickTwitchSpeedTestSource(p, block) == SpeedTestSource::MainStream);
+		p.anythingLive = true;
+		CHECK(pickSpeedTestSource(p, block) == SpeedTestSource::None && block == SpeedTestBlock::Live);
+		CHECK(pickTwitchSpeedTestSource(p, block) == SpeedTestSource::None && block == SpeedTestBlock::Live);
+		p.anythingLive = false;
+		p.blufoxSignedIn = false;
+		CHECK(pickSpeedTestSource(p, block) == SpeedTestSource::MainStream); // not signed in: Twitch as before
+	}
 
 	// A clean run: the line carried everything, so the upload is at least that
 	const SpeedResult clean = evaluateSpeedTest(run(12000, 15));
@@ -260,6 +319,74 @@ int main()
 		const SpeedResult res = evaluateSpeedTest(samples);
 		CHECK(res.verdict == SpeedVerdict::AtLeast && !res.reachedCeiling);
 		CHECK(res.measuredKbps >= 13000 && res.measuredKbps <= 14000);
+	}
+
+	// The pacer: a stream's worth of data ready every moment; what the line
+	// doesn't take within 0.7 s is dropped like OBS drops frames
+	{
+		SpeedPacer p;
+		p.setRate(8000); // 1 MB/s
+		p.advance(1000);
+		CHECK_EQ(p.take(100), 0); // the first call only starts the clock
+		p.advance(1500);          // half a second: 500 kB ready
+		CHECK_EQ(p.take(1000000), 500000LL);
+		CHECK(p.congestion() == 0.0);
+		CHECK_EQ(p.droppedFrames(), 0);
+		p.advance(3500); // 2 s nothing taken: 0.7 s kept, the rest dropped
+		CHECK(p.congestion() == 1.0);
+		CHECK(p.droppedFrames() >= 38 && p.droppedFrames() <= 40); // 1.3 s at 30 fps
+		CHECK_EQ(p.totalFrames(), 75);
+		CHECK_EQ(p.take(10000000), 700000LL);
+		CHECK_EQ(p.sentBytes(), 1200000ULL);
+		p.advance(3400); // time going backwards changes nothing
+		CHECK_EQ(p.take(1), 0);
+	}
+	// Chunk sizes: half a second of data, 64 KiB to the server's maximum
+	CHECK_EQ(speedTestChunkBytes(6000, 4194304), 375000LL);
+	CHECK_EQ(speedTestChunkBytes(50000, 4194304), 3125000LL);
+	CHECK_EQ(speedTestChunkBytes(90000, 4194304), 4194304LL);
+	CHECK_EQ(speedTestChunkBytes(500, 4194304), 65536LL);
+	CHECK_EQ(speedTestChunkBytes(90000, 0), 4194304LL);
+	CHECK_EQ(speedTestChunkBytes(90000, 1000000), 1000000LL);
+	// The server test through the same ramp: a 23 Mbit/s line
+	{
+		const Ramp r = serverRamp(0, 23000);
+		CHECK_EQ(r.steps, 5u); // 6, 9, 13.5, 20.5 clean; 31 dropped
+		const SpeedResult res = evaluateSpeedTest(r.samples);
+		CHECK(res.verdict == SpeedVerdict::Limited);
+		CHECK(res.measuredKbps >= 22000 && res.measuredKbps <= 23500);
+	}
+	// A line faster than the ceiling: "at least 50"
+	{
+		const Ramp r = serverRamp(18400, 400000);
+		CHECK_EQ(r.steps, speedTestLadder(18400).size());
+		const SpeedResult res = evaluateSpeedTest(r.samples);
+		CHECK(res.verdict == SpeedVerdict::AtLeast && res.reachedCeiling);
+		CHECK(res.measuredKbps >= 49000);
+	}
+	// The server's timings: never more than it measured; a step it got far
+	// less of than the plugin handed over was congested (send buffers hid it)
+	{
+		std::vector<SpeedStep> steps = speedTestSteps(ramp(0, 300000).samples);
+		CHECK(steps.size() == 7u && steps[4].clean());
+		std::vector<SpeedStep> withServer = steps;
+		applyServerTimings(withServer,
+				   {{0, 6100}, {1, 8900}, {2, 13000}, {3, 20000}, {4, 22000}, {9, 1}, {-1, 5}});
+		CHECK_EQ(withServer[1].carriedKbps, 8900);
+		CHECK(withServer[3].clean() && withServer[3].carriedKbps == 20000);   // 98 % of its rate: fine
+		CHECK(withServer[4].congested && withServer[4].carriedKbps == 22000); // 71 % of 31: the line's limit
+		CHECK_EQ(withServer[5].carriedKbps, steps[5].carriedKbps);            // no server figure: unchanged
+		const SpeedResult res = evaluateSpeedSteps(withServer);
+		CHECK(res.verdict == SpeedVerdict::Limited);
+		CHECK_EQ(res.measuredKbps, 22000);
+		CHECK_EQ(res.stepsRun, 5);
+		// A step the server couldn't time (0) keeps the plugin's figure
+		std::vector<SpeedStep> untimed = steps;
+		applyServerTimings(untimed, {{2, 0}});
+		CHECK_EQ(untimed[2].carriedKbps, steps[2].carriedKbps);
+		// Without server figures it is the plain evaluation
+		CHECK_EQ(evaluateSpeedSteps(steps).measuredKbps,
+			 evaluateSpeedTest(ramp(0, 300000).samples).measuredKbps);
 	}
 
 	// What the result says. A clean run (AtLeast) is a lower bound: it fits

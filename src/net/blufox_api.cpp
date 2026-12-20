@@ -626,6 +626,33 @@ void BluFoxApi::fetchLayout(QObject *context, std::function<void(int, const QByt
 	});
 }
 
+void BluFoxApi::speedtestPost(const std::string &path, QObject *context,
+			      std::function<void(int status, const QByteArray &body)> done)
+{
+	if (!isSignedIn()) {
+		done(401, QByteArray());
+		return;
+	}
+	HttpRequest req;
+	req.method = "POST";
+	req.url = endpoint(("speedtest/" + path).c_str());
+	req.bearerToken = token_;
+	req.allowlist = blufoxAllowlist();
+	req.maxBytes = 64 * 1024;
+	QPointer<QObject> guard(context);
+	HttpClient::instance().send(std::move(req), this, [this, guard, done](const HttpResponse &r) {
+		handleAuthFailure(r.status);
+		if (!guard)
+			return;
+		done(r.status, QByteArray::fromStdString(r.body));
+	});
+}
+
+std::string BluFoxApi::speedtestChunkUrl(const std::string &testId) const
+{
+	return endpoint(("speedtest/" + testId + "/chunk?step=").c_str());
+}
+
 void BluFoxApi::shutdown()
 {
 	cancelDeviceLogin();
