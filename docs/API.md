@@ -63,6 +63,9 @@ Every call sends `Authorization: Bearer bflo_…`. A `401` on any call means the
 | `POST marker` | `marker` | `{}` | `200 {"ok":true,…}` | "Marker" in the dock |
 | `GET chat?after=<cursor>` | `chat:read` | nothing | see below | while the dock's chat is open and the dock is visible |
 | `GET layout` | `overlays:read` | nothing | see below | "Build my scenes", then about once a minute while its scenes exist |
+| `POST speedtest/start` | – | no body | `200 {"testId","maxSeconds","maxBytes","chunkBytes","ceilingKbps"}` | the setup's internet check, when you start it |
+| `POST speedtest/<testId>/chunk?step=<n>` | – | random test data (`application/octet-stream`) | `200 {"bytes","ms"}` | during that check only |
+| `POST speedtest/<testId>/finish` | – | no body | `200 {"steps":[{"step","kbps",…}],"totalBytes"}` | at its end |
 | `POST token/revoke` | – | `{}` with the token as Bearer | always `200` | "Disconnect" in Settings |
 
 `GET channel` fields the dock uses: `channel.displayName` (or `channel.login`), `live`, `startedAt`, `title`,
@@ -121,13 +124,28 @@ Errors from the action routes are shown in plain language: `409 not_live` → "W
 `409 twitch` / `502` → "Twitch isn't answering", other `409` → "Twitch isn't set up for this in BluFox yet",
 `403` → "Your role on this channel doesn't allow this", `429` → "Too many at once".
 
+### The internet check (`speedtest/*`)
+
+When you are connected, the setup's internet check uploads to BluFox's own server, so it works for everyone (also
+YouTube-only or Kick, without a Twitch key). The plugin sends random bytes (they compress to nothing, and they say
+nothing about you) in requests of half a second of data each (at most `chunkBytes`, 4 MiB), three at a time, paced
+like a stream: it starts at what your platforms need together and steps up by half every 3 seconds while the line
+keeps up, to at most 50 Mbit/s, stopping at the first step the line can't carry. The server counts how fast the data
+arrives and throws it away at once; it is never stored. At the end, `finish` answers what arrived per step, timed by
+the server, and the plugin never reports more than that. The server allows 6 checks per connection and hour, one at a
+time, at most 200 MiB and 40 seconds each. Only while nothing is live; a stream that starts ends the check at once.
+When the plugin is not connected, or BluFox's server can't be reached, it uses Twitch's bandwidth test instead (below);
+never both at once.
+
 ## Other destinations
 
 - **Profile picture:** `https://static-cdn.jtvnw.net/…` only, see above.
-- **Upload test (setup, only when you click it):** a 15-second RTMP(S) test stream to your own Twitch ingest server
-  (`*.twitch.tv` or `*.contribute.live-video.net` only), with your Twitch stream key plus `?bandwidthtest=true`
-  (Twitch's bandwidth test mode, not shown on your channel). Only while nothing is live. No speed test service, nothing
-  to BluFox. See [SECURITY.md](../SECURITY.md).
+- **Upload test with Twitch (setup, only when you click it, and only when the plugin isn't connected to BluFox or
+  BluFox's server can't be reached):** an RTMP(S) test stream of up to 26 seconds to your own Twitch ingest
+  server (`*.twitch.tv` or `*.contribute.live-video.net` only), with your Twitch stream key plus `?bandwidthtest=true`
+  (Twitch's bandwidth test mode, not shown on your channel). Its bitrate steps up from what your platforms need to at
+  most 50 Mbit/s and stops at the first step your line can't carry cleanly. Only while nothing is live. No speed test
+  service, nothing to BluFox. See [SECURITY.md](../SECURITY.md).
 
 ## What the plugin never sends to BluFox
 

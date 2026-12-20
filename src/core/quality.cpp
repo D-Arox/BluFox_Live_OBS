@@ -355,6 +355,84 @@ UploadAssessment assessUpload(const std::vector<OutputLoad> &outputs, int upload
 	return a;
 }
 
+int streamEncoderBitrateKbps(int savedKbps, int encoderDefaultKbps)
+{
+	if (savedKbps > 0)
+		return savedKbps;
+	if (encoderDefaultKbps > 0)
+		return encoderDefaultKbps;
+	return 2500;
+}
+
+bool parseResolution(const std::string &text, int &width, int &height)
+{
+	const size_t x = text.find('x');
+	if (x == std::string::npos || x == 0 || x + 1 >= text.size() || x > 5 || text.size() - x - 1 > 5)
+		return false;
+	int w = 0;
+	int h = 0;
+	for (size_t i = 0; i < text.size(); ++i) {
+		if (i == x)
+			continue;
+		if (text[i] < '0' || text[i] > '9')
+			return false;
+		int &v = i < x ? w : h;
+		v = v * 10 + (text[i] - '0');
+	}
+	if (w <= 0 || h <= 0)
+		return false;
+	width = w;
+	height = h;
+	return true;
+}
+
+int GoLiveStream::totalKbps() const
+{
+	return std::max(0, video.bitrateKbps) + std::max(0, audioKbps);
+}
+
+std::vector<GoLiveStream> goLiveStreams(const GoLiveMain &main, const std::vector<GoLiveDestination> &destinations)
+{
+	std::vector<GoLiveStream> out;
+	// Go live starts OBS's stream only when it is switched on and set up;
+	// without it there is no main encoder to share.
+	const bool mainStarts = main.configured && main.withGoLive;
+	MainEncoderInfo encoder;
+	encoder.available = mainStarts;
+	encoder.video = main.video;
+	if (mainStarts) {
+		GoLiveStream s;
+		s.platform = main.platform;
+		s.isMain = true;
+		s.video = main.video;
+		s.audioKbps = main.audioKbps;
+		out.push_back(s);
+	}
+	for (const GoLiveDestination &d : destinations) {
+		if (!d.enabled || !d.startWithObs || !d.hasKey)
+			continue;
+		const EncoderDecision decision = decideEncoder(d.platform, d.mode, d.wanted, encoder, d.onMainCanvas);
+		GoLiveStream s;
+		s.id = d.id;
+		s.name = d.name;
+		s.platform = d.platform;
+		s.sharesMainEncoder = decision.choice == EncoderChoice::ShareMain;
+		s.video = decision.effective;
+		// OBS's audio encoder is shared when the platform uses its track.
+		s.audioKbps = mainStarts && d.audioTrack == main.audioTrack ? main.audioKbps : d.audioKbps;
+		out.push_back(s);
+	}
+	return out;
+}
+
+int goLiveTotalKbps(const std::vector<GoLiveStream> &streams)
+{
+	long long total = 0;
+	for (const GoLiveStream &s : streams)
+		total += s.totalKbps();
+	return static_cast<int>(std::min<long long>(total, 1000000000LL));
+}
+
 bool twitchMainAboveGuidelines(const VideoSettings &main, bool enhancedBroadcasting)
 {
 	if (enhancedBroadcasting)

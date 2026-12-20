@@ -57,36 +57,60 @@ struct PlanLoad {
 	Platform platform = Platform::Custom;
 	VideoSettings video;
 	int audioKbps = 160;
+	int totalKbps() const { return qMax(0, video.bitrateKbps) + qMax(0, audioKbps); }
 };
 
 // What Go live would send right now: OBS's stream (when it joins) and every
-// switched-on platform, at their effective settings.
+// switched-on platform with a key, each at what it really sends (see
+// goLiveStreams).
 std::vector<PlanLoad> plannedLoads()
 {
-	std::vector<PlanLoad> out;
 	OutputManager &om = OutputManager::instance();
-	const MainStreamInfo main = om.mainStream();
+	const MainStreamInfo info = om.mainStream();
 	const Config &cfg = Config::instance();
-	if (main.streamConfigured && cfg.mainWithGoLive) {
-		PlanLoad l;
-		l.name = main.platform == Platform::Custom ? T("Main.Name") : platformName(main.platform);
-		l.platform = main.platform;
-		l.video = main.configured;
-		l.audioKbps = main.audioKbps;
-		out.push_back(l);
-	}
+	GoLiveMain main;
+	main.configured = info.streamConfigured;
+	main.withGoLive = cfg.mainWithGoLive;
+	main.platform = info.platform;
+	main.video = info.configured;
+	main.audioKbps = info.audioKbps;
+	main.audioTrack = info.audioTrack;
+	std::vector<GoLiveDestination> destinations;
 	for (const Destination &d : cfg.destinations) {
-		if (!d.enabled || !d.startWithObs)
-			continue;
+		GoLiveDestination g;
+		g.id = d.id.toStdString();
+		g.name = d.displayName().toStdString();
+		g.platform = d.platform;
+		g.enabled = d.enabled;
+		g.startWithObs = d.startWithObs;
+		g.hasKey = cfg.hasKey(d.id);
+		g.mode = d.encoderMode;
+		g.wanted = om.wantedSettings(d);
+		g.onMainCanvas = d.canvasUuid.isEmpty();
+		g.audioKbps = d.audioKbps;
+		g.audioTrack = d.audioTrack;
+		destinations.push_back(g);
+	}
+	std::vector<PlanLoad> out;
+	for (const GoLiveStream &s : goLiveStreams(main, destinations)) {
 		PlanLoad l;
-		l.id = d.id;
-		l.name = d.displayName();
-		l.platform = d.platform;
-		l.video = om.previewDecision(d, main).effective;
-		l.audioKbps = d.audioKbps;
+		l.id = QString::fromStdString(s.id);
+		l.name = !s.isMain ? QString::fromStdString(s.name)
+				   : (s.platform == Platform::Custom ? T("Main.Name") : platformName(s.platform));
+		l.platform = s.platform;
+		l.video = s.video;
+		l.audioKbps = s.audioKbps;
 		out.push_back(l);
 	}
 	return out;
+}
+
+int plannedTotalKbps(const std::vector<PlanLoad> &plan)
+{
+	long long total = 0;
+	for (const PlanLoad &l : plan)
+		total += l.totalKbps();
+	return static_cast<int>(qMin<long long>(total, 1000000000LL));
 }
 
 // "5.8" or "12": one decimal below 10 Mbit/s, none from there, never "7.0".
@@ -97,6 +121,14 @@ QString mbit(int kbps)
 	if (t.endsWith(QLatin1String(".0")))
 		t.chop(2);
 	return t;
+}
+
+// The same, rounded down: for what the line carried, so it never says more
+// than the test showed.
+QString mbitDown(int kbps)
+{
+	const int k = qMax(0, kbps);
+	return mbit(k < 10000 ? k / 100 * 100 : k / 1000 * 1000);
 }
 
 QString quality(const VideoSettings &v)
@@ -312,7 +344,7 @@ SetupWizard::SetupWizard(QWidget *parent, int step, bool connectOnly) : QDialog(
 	// 3a. Checking
 	pageWidgets_[Checking] = page(&l);
 	l->addWidget(makeLabel(T("Wizard.Check.Title"), "h1", pageWidgets_[Checking], true));
-	checkText_ = makeLabel(T("Wizard.Check.Text").arg(kSpeedTestSeconds), "p", pageWidgets_[Checking], true);
+	checkText_ = makeLabel(QString(), "p", pageWidgets_[Checking], true);
 	l->addWidget(checkText_);
 	checkBar_ = new QProgressBar(pageWidgets_[Checking]);
 	checkBar_->setObjectName(QStringLiteral("meter"));
@@ -321,10 +353,14 @@ SetupWizard::SetupWizard(QWidget *parent, int step, bool connectOnly) : QDialog(
 	checkBar_->setRange(0, 1000);
 	checkBar_->setAccessibleName(T("Wizard.Check.Title"));
 	l->addWidget(checkBar_);
+	checkStep_ = makeLabel(QString(), "note", pageWidgets_[Checking], true);
+	l->addWidget(checkStep_);
 	checkTicker_.setInterval(33);
 	connect(&checkTicker_, &QTimer::timeout, this, [this] {
 		const qint64 ms = QDateTime::currentMSecsSinceEpoch() - checkStartMs_;
-		checkBar_->setValue(int(qMin<qint64>(980, ms * 1000 / (kSpeedTestSeconds * 1000 + 1500))));
+		// Against the longest the test can take: it ends sooner when the
+		// line reaches its limit.
+		checkBar_->setValue(int(qMin<qint64>(980, ms * 1000 / qMax<qint64>(1, checkDurationMs_ + 1500))));
 	});
 
 	// 3b-3e. Result
@@ -448,6 +484,13 @@ SetupWizard::SetupWizard(QWidget *parent, int step, bool connectOnly) : QDialog(
 	connect(&api, &BluFoxApi::avatarUpdated, this, &SetupWizard::refreshConnected);
 
 	SpeedTest &test = SpeedTest::instance();
+	connect(&test, &SpeedTest::progress, this, [this](int permille, int kbps) {
+		if (page_ != Checking)
+			return;
+		checkStep_->setText(T("Wizard.Check.Step").arg(mbit(kbps)));
+		if (!checkTicker_.isActive())
+			checkBar_->setValue(qMin(980, permille));
+	});
 	connect(&test, &SpeedTest::finished, this, [this](SpeedResult r) {
 		if (page_ == Checking)
 			showResult(true, r, QString(), SpeedTestBlock::None);
@@ -794,14 +837,15 @@ void SetupWizard::startCheck()
 		showResult(false, SpeedResult(), QString(), block);
 		return;
 	}
-	int total = 0;
-	for (const PlanLoad &l : plannedLoads())
-		total += l.video.bitrateKbps + l.audioKbps;
+	const int total = plannedTotalKbps(plannedLoads());
+	checkDurationMs_ = speedTestDurationMs(speedTestLadder(total).size());
+	checkText_->setText(T("Wizard.Check.Text").arg((checkDurationMs_ + 999) / 1000));
+	checkStep_->clear();
 	checkBar_->setValue(0);
 	checkStartMs_ = QDateTime::currentMSecsSinceEpoch();
 	showPage(Checking);
 	// Twitch's bandwidth test mode: Twitch takes the video and shows it to no one.
-	if (!test.start(speedTestTargetKbps(total))) {
+	if (!test.start(total)) {
 		showResult(false, SpeedResult(), QString(), test.check());
 		return;
 	}
@@ -825,8 +869,6 @@ void SetupWizard::showResult(bool measured, SpeedResult result, const QString &f
 	}
 	const std::vector<PlanLoad> plan = plannedLoads();
 	std::vector<OutputLoad> loads;
-	int total = 0;
-	bool sameQuality = true;
 	for (const PlanLoad &l : plan) {
 		OutputLoad o;
 		o.name = l.name.toStdString();
@@ -836,10 +878,8 @@ void SetupWizard::showResult(bool measured, SpeedResult result, const QString &f
 		o.isMain = l.id.isEmpty();
 		o.height = l.video.height;
 		loads.push_back(o);
-		total += l.video.bitrateKbps + l.audioKbps;
-		if (l.video.height != plan.front().video.height || l.video.fps != plan.front().video.fps)
-			sameQuality = false;
 	}
+	const int total = plannedTotalKbps(plan);
 	const int n = static_cast<int>(plan.size());
 	const QString q = plan.empty() ? QString() : quality(plan.front().video);
 
@@ -931,21 +971,105 @@ void SetupWizard::showResult(bool measured, SpeedResult result, const QString &f
 	const UploadBound bound = atLeast ? UploadBound::AtLeast : UploadBound::Measured;
 	const SpeedMessage message = speedTestMessage(result, total);
 	const UploadAssessment a = assessUpload(loads, result.measuredKbps, bound);
-	const QString carried = mbit(result.measuredKbps);
+	const QString carried = mbitDown(result.measuredKbps);
 	const QString needed = mbit(total);
 	const bool fits = message == SpeedMessage::Handled || message == SpeedMessage::Fits;
+
+	// 1. The upload, big: what the line carried.
+	addHead(n == 0 || fits ? "ok" : (message == SpeedMessage::NotShown ? "info" : "warn"),
+		atLeast ? T("Wizard.Result.Speed.AtLeast").arg(carried) : T("Wizard.Result.Speed.About").arg(carried));
+	QString how;
+	if (!atLeast)
+		how = T("Wizard.Result.How.Limit").arg(carried);
+	else if (result.reachedCeiling)
+		how = T("Wizard.Result.How.Ceiling").arg(carried);
+	else
+		how = T("Wizard.Result.How.Encoder").arg(carried);
+	resultLayout_->addWidget(makeLabel(how, "p", pg, true));
+	resultLayout_->addWidget(makeLabel(SpeedTest::instance().source() == SpeedTestSource::BluFox
+						   ? T("Wizard.Result.Method.BluFox")
+						   : T("Wizard.Result.Method.Twitch"),
+					   "note", pg, true));
+
+	if (n == 0) {
+		resultLayout_->addWidget(makeLabel(T("Wizard.Result.NoneOn"), "p", pg, true));
+		addTestAgain(pg, resultLayout_);
+		addScenesOffer();
+		showPage(Result);
+		return;
+	}
+
+	// 2. What each stream needs, and together.
+	auto *box = new QFrame(pg);
+	box->setObjectName(QStringLiteral("advBody"));
+	auto *bl = new QVBoxLayout(box);
+	bl->setContentsMargins(16, 14, 16, 14);
+	bl->setSpacing(10);
+	auto addRow = [&](const PlanLoad *l, const QString &key, const QString &value) {
+		auto *row = new QHBoxLayout();
+		row->setSpacing(8);
+		if (l) {
+			auto *logo = new QLabel(box);
+			logo->setPixmap(platformTile(l->platform, 20, box->devicePixelRatioF()));
+			row->addWidget(logo);
+		}
+		row->addWidget(makeLabel(key, l ? "detailKey" : "detailValue", box));
+		row->addStretch(1);
+		QLabel *v = makeLabel(value, "detailValue", box);
+		v->setAccessibleName(key + QStringLiteral(": ") + value);
+		row->addWidget(v);
+		bl->addLayout(row);
+	};
+	bl->addWidget(makeLabel(T("Wizard.Result.Needs"), "note", box, true));
+	for (const PlanLoad &l : plan)
+		addRow(&l, T("Wizard.Result.Stream").arg(l.name, quality(l.video)),
+		       T("Common.Mbps").arg(mbit(l.totalKbps())));
+	if (n > 1)
+		addRow(nullptr, T("Wizard.Result.Together"), T("Common.Mbps").arg(needed));
+	// How much of the upload they use (of the lower bound, for a clean run).
+	auto *bar = new QProgressBar(box);
+	bar->setObjectName(QStringLiteral("meter"));
+	bar->setTextVisible(false);
+	bar->setRange(0, 100);
+	bar->setValue(result.measuredKbps > 0
+			      ? static_cast<int>(qBound<qint64>(qint64(0), qint64(total) * 100 / result.measuredKbps,
+								qint64(100)))
+			      : 0);
+	bar->setAccessibleName(T("Wizard.Result.Share"));
+	if (fits || message == SpeedMessage::Tight || message == SpeedMessage::TooSlow)
+		setTone(bar, fits ? "ok" : "warn");
+	bl->addWidget(bar);
+	resultLayout_->addWidget(box);
+
+	// 3. The verdict, with the room left (or what is missing).
+	const int spare = result.measuredKbps - total;
+	auto *verdict = new Notice(pg);
+	bool testAgainInVerdict = false;
 	if (fits) {
-		if (n == 0)
-			addHead("ok", atLeast ? T("Wizard.Result.FitsNone.AtLeast").arg(carried)
-					      : T("Wizard.Result.FitsNone").arg(carried));
-		else
-			addHead("ok", sameQuality ? T("Wizard.Result.Fits").arg(n).arg(q)
-						  : T("Wizard.Result.FitsAll").arg(n));
-		QString text = atLeast ? T("Wizard.Result.Handled").arg(carried)
-				       : T("Wizard.Result.Carried").arg(carried);
-		if (n > 0)
-			text += QLatin1Char(' ') + T("Wizard.Result.Enough").arg(n).arg(needed);
-		resultLayout_->addWidget(makeLabel(text, "p", pg, true));
+		const QString title = atLeast ? T("Wizard.Result.Spare.AtLeast").arg(mbitDown(qMax(0, spare)))
+					      : T("Wizard.Result.Spare").arg(mbitDown(qMax(0, spare)));
+		const QString text = n == 1 ? T("Wizard.Result.Spare.TextOne") : T("Wizard.Result.Spare.Text").arg(n);
+		verdict->set("ok", title, text, colors_);
+	} else if (message == SpeedMessage::NotShown) {
+		verdict->set("info", T("Wizard.Result.NotShown"), T("Wizard.Result.NotShown.Text").arg(carried, needed),
+			     colors_);
+		auto *again = makeButton(T("Wizard.Result.TestAgain"), "secondary", 34, verdict);
+		again->setIcon(lineIconSet(QStringLiteral("refresh"), colors_.text));
+		connect(again, &QPushButton::clicked, this, [this] { startCheck(); });
+		verdict->actions()->addWidget(again);
+		verdict->actions()->addStretch(1);
+		testAgainInVerdict = true;
+	} else if (message == SpeedMessage::TooSlow && spare < 0) {
+		verdict->set("warn", T("Wizard.Result.Short").arg(mbit(-spare)),
+			     T("Wizard.Result.Short.Text").arg(carried), colors_);
+	} else {
+		// Tight, or too slow but not yet short: streams need room for spikes.
+		verdict->set("warn", T("Wizard.Result.Tight").arg(mbitDown(qMax(0, spare))),
+			     T("Wizard.Result.Tight.Text").arg(carried), colors_);
+	}
+	resultLayout_->addWidget(verdict);
+
+	if (fits) {
 		// Want a switched-off platform too? Say whether it would fit.
 		for (const Destination &d : cfg.destinations) {
 			if (d.startWithObs || !d.enabled)
@@ -970,23 +1094,13 @@ void SetupWizard::showResult(bool measured, SpeedResult result, const QString &f
 			}
 			break;
 		}
-		addChips(QString(), 0);
-	} else if (message == SpeedMessage::NotShown) {
-		// The test sent less than the platforms need, and the line carried
-		// all of it: that says nothing about them either way.
-		addHead("info", T("Wizard.Result.NotShown").arg(n));
-		resultLayout_->addWidget(
-			makeLabel(T("Wizard.Result.NotShown.Text").arg(carried, needed), "p", pg, true));
-		addChips(QString(), 0);
-		addTestAgain(pg, resultLayout_);
 	} else if (a.suggestLowerIndex >= 0) {
 		const PlanLoad &lower = plan[static_cast<size_t>(a.suggestLowerIndex)];
 		lowerId_ = lower.id;
 		lowerHeight_ = a.suggestHeight;
 		lowerKbps_ = a.suggestBitrateKbps;
-		addHead("warn", T("Wizard.Result.Some").arg(n - 1).arg(n).arg(q));
 		resultLayout_->addWidget(makeLabel(
-			T("Wizard.Result.Stutter").arg(lower.name, quality(lower.video).left(5)), "p", pg, true));
+			T("Wizard.Result.Stutter").arg(lower.name, quality(lower.video).left(5)), "pStrong", pg, true));
 		QStringList others;
 		for (const PlanLoad &l : plan)
 			if (l.id != lower.id)
@@ -1003,55 +1117,10 @@ void SetupWizard::showResult(bool measured, SpeedResult result, const QString &f
 		lowerChoice_->setChecked(true); // the safe one
 		resultLayout_->addWidget(lowerChoice_);
 		resultLayout_->addWidget(keep);
-	} else if (message == SpeedMessage::Tight) {
-		addHead("warn", T("Wizard.Result.Tight").arg(n));
-		resultLayout_->addWidget(makeLabel(T("Wizard.Result.Tight.Text").arg(needed, carried), "p", pg, true));
-		addChips(QString(), 0);
-	} else {
-		addHead("warn", T("Wizard.Result.TooSlow").arg(n));
-		resultLayout_->addWidget(
-			makeLabel(T("Wizard.Result.TooSlow.Text").arg(needed, carried), "p", pg, true));
-		addChips(QString(), 0);
 	}
 	addTwitchNote();
-
-	// The numbers, for people who want them.
-	auto *toggle = new Disclosure(T("Wizard.Result.Details"), pg);
-	toggle->setColors(colors_.text2, colors_.text3, colors_.focus);
-	toggle->setSummary(T("Wizard.Result.Details.Summary"));
-	auto *body = new QFrame(pg);
-	body->setObjectName(QStringLiteral("advBody"));
-	auto *bl = new QVBoxLayout(body);
-	bl->setContentsMargins(16, 14, 16, 14);
-	bl->setSpacing(10);
-	auto detail = [&](const QString &k, const QString &v) {
-		auto *row = new QHBoxLayout();
-		row->addWidget(makeLabel(k, "detailKey", body));
-		row->addStretch(1);
-		row->addWidget(makeLabel(v, "detailValue", body));
-		bl->addLayout(row);
-	};
-	detail(T("Wizard.Result.Upload"),
-	       atLeast ? T("Wizard.Result.UploadAtLeast").arg(carried) : T("Wizard.Result.UploadAbout").arg(carried));
-	detail(T("Wizard.Result.Needed").arg(n), T("Common.Mbps").arg(needed));
-	auto *bar = new QProgressBar(body);
-	bar->setObjectName(QStringLiteral("meter"));
-	bar->setTextVisible(false);
-	bar->setRange(0, 100);
-	bar->setValue(result.measuredKbps > 0 ? qBound(0, total * 100 / result.measuredKbps, 100) : 0);
-	bar->setAccessibleName(T("Wizard.Result.Needed").arg(n));
-	bl->addWidget(bar);
-	if (message != SpeedMessage::NotShown) // already under the text
-		addTestAgain(body, bl);
-	body->hide();
-	connect(toggle, &Disclosure::toggled, this, [this, body, toggle](bool open) {
-		body->setVisible(open);
-		toggle->setSummary(open ? QString() : T("Wizard.Result.Details.Summary"));
-		pages_->setFixedHeight(pages_->currentWidget()->sizeHint().height());
-		adjustSize();
-	});
-	resultLayout_->addWidget(toggle);
-	resultLayout_->addWidget(body);
+	if (!testAgainInVerdict)
+		addTestAgain(pg, resultLayout_);
 	addScenesOffer();
 	showPage(Result);
 }

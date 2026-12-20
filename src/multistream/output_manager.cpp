@@ -65,20 +65,29 @@ std::string codecFromEncoderId(const char *id)
 	return "h264";
 }
 
-int readAdvancedBitrate()
+// OBS's stream encoder bitrate in Advanced output mode. OBS saves only the
+// values that were changed in streamEncoder.json, so a bitrate never touched
+// is the encoder's own default (x264 6000, NVENC 10000), not 2500.
+int readAdvancedBitrate(const char *encoderId)
 {
-	char *profile = obs_frontend_get_current_profile_path();
-	if (!profile)
-		return 2500;
-	const QString file = QDir(QString::fromUtf8(profile)).filePath(QStringLiteral("streamEncoder.json"));
-	bfree(profile);
-	obs_data_t *data = obs_data_create_from_json_file_safe(file.toUtf8().constData(), "bak");
-	if (!data)
-		return 2500;
-	obs_data_set_default_int(data, "bitrate", 2500);
-	const int bitrate = static_cast<int>(obs_data_get_int(data, "bitrate"));
-	obs_data_release(data);
-	return bitrate;
+	int encoderDefault = 0;
+	if (encoderId && *encoderId) {
+		if (obs_data_t *defaults = obs_encoder_defaults(encoderId)) {
+			encoderDefault = static_cast<int>(obs_data_get_int(defaults, "bitrate"));
+			obs_data_release(defaults);
+		}
+	}
+	int saved = 0;
+	if (char *profile = obs_frontend_get_current_profile_path()) {
+		const QString file = QDir(QString::fromUtf8(profile)).filePath(QStringLiteral("streamEncoder.json"));
+		bfree(profile);
+		if (obs_data_t *data = obs_data_create_from_json_file_safe(file.toUtf8().constData(), "bak")) {
+			if (obs_data_has_user_value(data, "bitrate"))
+				saved = static_cast<int>(obs_data_get_int(data, "bitrate"));
+			obs_data_release(data);
+		}
+	}
+	return streamEncoderBitrateKbps(saved, encoderDefault);
 }
 
 const char *audioEncoderId()
@@ -190,7 +199,17 @@ MainStreamInfo OutputManager::computeMainStream() const
 			const char *encoderId = config_get_string(profile, "AdvOut", "Encoder");
 			configured.codec = codecFromEncoderId(encoderId);
 			info.hardwareEncoder = isHardwareEncoderId(encoderId ? encoderId : "");
-			configured.bitrateKbps = readAdvancedBitrate();
+			configured.bitrateKbps = readAdvancedBitrate(encoderId);
+			// "Rescale Output" in Settings -> Output -> Streaming: the stream
+			// is sent at that size, not at OBS's output size.
+			int rw = 0;
+			int rh = 0;
+			const char *rescale = config_get_string(profile, "AdvOut", "RescaleRes");
+			if (config_get_bool(profile, "AdvOut", "Rescale") && rescale &&
+			    parseResolution(rescale, rw, rh) && rh < configured.height) {
+				configured.width = rw;
+				configured.height = rh;
+			}
 			const int track = static_cast<int>(config_get_int(profile, "AdvOut", "TrackIndex"));
 			info.audioTrack = track >= 1 && track <= 6 ? track : 1;
 			const QString key = QStringLiteral("Track%1Bitrate").arg(track > 0 ? track : 1);

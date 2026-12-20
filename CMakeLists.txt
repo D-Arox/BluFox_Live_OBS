@@ -79,6 +79,7 @@ target_sources(
     src/net/update_check.cpp
     src/net/updater.cpp
     src/net/ingest_probe.cpp
+    src/net/upload_probe.cpp
     src/multistream/canvas.cpp
     src/multistream/config.cpp
     src/multistream/config_data.cpp

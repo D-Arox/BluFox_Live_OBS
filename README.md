@@ -40,9 +40,11 @@ Your video goes from your PC to each platform directly; it never passes through 
   Live overlays. Your own scene collections are never edited. Later changes from BluFox come in by themselves (overlay
   pages) or after you press Apply (a new layout), and anything you moved in OBS stays where you put it. Windows first:
   macOS and Linux get screen capture instead of game capture. BluFox Live is open to the BluFox team only for now.
-- **Internet test.** The last setup step measures your upload with a 15-second test stream to your own Twitch server in
-  Twitch's bandwidth test mode (nothing appears on your channel) and answers in a sentence ("Your internet can handle
-  2 platforms at 1080p60"). No speed test website is used.
+- **Internet test.** The last setup step measures your real upload: it steps up from what your platforms need to at
+  most 50 Mbit/s and stops where your line can't keep up (26 seconds at most). Connected to BluFox, it uploads random
+  test data to BluFox's server, which times it and throws it away (no Twitch needed); otherwise it uses a test stream
+  to your own Twitch server in Twitch's bandwidth test mode (nothing appears on your channel). It then shows your
+  upload, what each stream needs and how much room is left. No speed test website is used.
 - **Updates.** Once a day (if enabled) the plugin looks at this repository's GitHub releases; betas only if you turn on
   *Beta versions* (on by default only when you run a beta). On Windows, *Update to vX.Y.Z* downloads the release's
   setup from GitHub, checks it against the SHA-256 published with the release (`SHA256SUMS.txt` and the release
