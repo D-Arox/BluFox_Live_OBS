@@ -4,6 +4,7 @@
 
 #include <QFile>
 #include <QHash>
+#include <QLayout>
 #include <QPainter>
 #include <QStyle>
 
@@ -466,6 +467,12 @@ void repolish(QWidget *w)
 {
 	w->style()->unpolish(w);
 	w->style()->polish(w);
+	// A new kind or tone can change the font, padding or min-height (the style sheet's [kind]/[tone] rules). Without
+	// this the layouts above keep the old size hint: the dock's column stays at its old height and clips the bottom
+	// of what grew (the Go live button was cut off).
+	w->updateGeometry();
+	if (QWidget *p = w->parentWidget(); p && p->layout())
+		p->layout()->invalidate();
 	w->update();
 }
 
