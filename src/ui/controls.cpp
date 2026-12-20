@@ -390,6 +390,11 @@ void PlatformRow::setSub(const QString &text, const char *tone, bool spin, const
 	subRow_->setVisible(!text.isEmpty());
 }
 
+void PlatformRow::setSubWraps(bool wrap)
+{
+	sub_->setWordWrap(wrap);
+}
+
 void PlatformRow::setLast(bool last)
 {
 	if (property("last").toBool() == last)

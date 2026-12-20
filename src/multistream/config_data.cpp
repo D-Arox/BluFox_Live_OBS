@@ -97,6 +97,8 @@ QByteArray serializeConfig(const ConfigData &data)
 	root["beta_updates"] = data.betaUpdates;
 	root["main_with_go_live"] = data.mainWithGoLive;
 	root["dock_details_open"] = data.dockDetailsOpen;
+	root["dock_rail_open"] = data.dockRailOpen;
+	root["dock_rail_open_live"] = data.dockRailOpenLive;
 	root["twitch_note_dismissed"] = data.twitchNoteDismissed;
 	root["reopen_obs_after_update"] = data.reopenObsAfterUpdate;
 	root["scenes_collection"] = data.scenesCollection;
@@ -151,6 +153,8 @@ bool parseConfig(const QByteArray &json, ConfigData &out)
 	data.betaUpdates = clampInt(root["beta_updates"], -1, -1, 1);
 	data.mainWithGoLive = boolOr(root["main_with_go_live"], true);
 	data.dockDetailsOpen = boolOr(root["dock_details_open"], false);
+	data.dockRailOpen = boolOr(root["dock_rail_open"], true);
+	data.dockRailOpenLive = boolOr(root["dock_rail_open_live"], false);
 	data.twitchNoteDismissed = root["twitch_note_dismissed"].toString().left(200);
 	data.reopenObsAfterUpdate = boolOr(root["reopen_obs_after_update"], true);
 	data.scenesCollection = root["scenes_collection"].toString().left(200);

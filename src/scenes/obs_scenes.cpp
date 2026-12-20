@@ -882,6 +882,9 @@ ApplyReport applyLayout(const Layout &layout, bool dryRun)
 	report.scenes = int(scenes.size());
 	for (const auto &[sceneSource, tpl] : scenes) {
 		const ScenePlan plan = planFor(tpl, layout);
+		SceneReport sceneReport;
+		sceneReport.name = QString::fromUtf8(obs_source_get_name(sceneSource));
+		sceneReport.tpl = tpl;
 		obs_scene_t *scene = obs_scene_from_source(sceneSource);
 		QStringList made = sceneMade(sceneSource);
 		SceneItems items = itemsOf(scene);
@@ -903,14 +906,20 @@ ApplyReport applyLayout(const Layout &layout, bool dryRun)
 				st.recorded = decodeTransform(itemString(found->second, kItemTransform).toStdString());
 			}
 			const ItemAction action = decideItem(st);
+			if (part.role == PartRole::Overlay)
+				++sceneReport.overlays;
 			if (action == ItemAction::KeepMoved)
 				++report.keptMoved;
 			if (action == ItemAction::Update && !otherOverlay &&
-			    !sameTransform(st.current, targetTransform(part, cw, ch)))
+			    !sameTransform(st.current, targetTransform(part, cw, ch))) {
 				++report.repositioned;
+				++sceneReport.changes;
+			}
 			if (part.role == PartRole::Overlay &&
-			    (action == ItemAction::Create || (otherOverlay && action != ItemAction::NotOurs)))
+			    (action == ItemAction::Create || (otherOverlay && action != ItemAction::NotOurs))) {
 				added.insert(part.overlay);
+				++sceneReport.changes;
+			}
 			if (!dryRun && part.role == PartRole::Overlay &&
 			    (action == ItemAction::Create || action == ItemAction::Update ||
 			     (otherOverlay && action == ItemAction::KeepMoved))) {
@@ -976,6 +985,7 @@ ApplyReport applyLayout(const Layout &layout, bool dryRun)
 			    !made.contains(QString::fromStdString(key)))
 				continue;
 			removed.insert(*kind);
+			++sceneReport.changes;
 			if (!dryRun) {
 				obs_sceneitem_remove(item);
 				made.removeAll(QString::fromStdString(key));
@@ -985,6 +995,7 @@ ApplyReport applyLayout(const Layout &layout, bool dryRun)
 			made.removeDuplicates();
 			setSceneMade(sceneSource, made);
 		}
+		report.perScene.push_back(sceneReport);
 	}
 	obs_frontend_source_list_free(&list);
 	if (!dryRun)

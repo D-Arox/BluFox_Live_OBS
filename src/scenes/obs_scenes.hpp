@@ -108,6 +108,16 @@ private:
 	uint32_t canvasW_ = 1920, canvasH_ = 1080;
 };
 
+// One builder scene in the report: its name in OBS, the overlay pages the
+// layout puts in it, and how many of its parts applying would add, move or
+// take out.
+struct SceneReport {
+	QString name;
+	SceneTemplate tpl = SceneTemplate::Gameplay;
+	int overlays = 0;
+	int changes = 0;
+};
+
 // What applying a layout to the current "BluFox Live" collection would do,
 // and doing it. Only scenes and items the builder made are touched; positions
 // the streamer changed are kept.
@@ -117,7 +127,8 @@ struct ApplyReport {
 	int keptMoved = 0;
 	int repositioned = 0; // the builder's own items that get a new place
 	int linksUpdated = 0;
-	int scenes = 0; // builder scenes found
+	int scenes = 0;                // builder scenes found
+	QVector<SceneReport> perScene; // in OBS's scene order
 	bool changes() const { return !added.isEmpty() || !removed.isEmpty() || repositioned > 0; }
 };
 

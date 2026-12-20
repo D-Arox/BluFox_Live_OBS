@@ -1,24 +1,32 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The "BluFox Live" dock, made for a glance: one big state on top (the
-// status band), the platforms as switches with a coloured word, one button.
-// Numbers live in Details, tools in the band's "…" menu. Anything that can't
-// be used right now is hidden, not greyed out.
+// The "BluFox Live" dock, made for a glance. A sidebar (Home, Scenes, Chat,
+// Settings) shows its words before the stream and folds into a slim rail of
+// icons when you go live. Home is "Ready when you are" before the stream (what
+// is left to do, where it goes, Go live) and the red live view while live (time,
+// platforms with their health, Clip and Marker, scenes, End stream). Numbers
+// live in Details, tools in the header's "…" menu. Anything that can't be used
+// right now is hidden, not greyed out.
 #pragma once
 
 #include "chat_view.hpp"
 #include "controls.hpp"
+#include "dock_parts.hpp"
 #include "theme.hpp"
 
 #include "../core/quality.hpp"
 #include "../core/status.hpp"
+#include "../scenes/obs_scenes.hpp"
 
 #include <QFrame>
+#include <QGridLayout>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
 #include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QStackedWidget>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -36,8 +44,10 @@ class BluFoxDock : public QWidget {
 public:
 	explicit BluFoxDock(QWidget *parent = nullptr);
 	void applyTheme();
-	// The separate chat dock is open: the Chat tab hides.
+	// The separate chat dock is open: Chat leaves the sidebar.
 	void setChatDocked(bool docked);
+	// OBS's scene list or its current scene changed.
+	void scenesChanged();
 
 protected:
 	void changeEvent(QEvent *event) override;
@@ -48,26 +58,37 @@ protected:
 	bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+	enum class Page { Home, Scenes, Chat };
+
 	struct Row {
 		PlatformRow *row = nullptr;
 		Switch *toggle = nullptr;
-		StatusWord *status = nullptr;
 		QPushButton *fix = nullptr;
-		QPushButton *start = nullptr;
 	};
 
-	QWidget *buildStreamPage();
+	QWidget *buildHeader();
+	QWidget *buildHomePage();
+	QWidget *buildScenesPage();
 	void buildMenu();
 	void refresh();
+	void refreshHeader(bool live);
 	void refreshBand(const QVector<OutputStatus> &statuses, bool live);
+	void refreshChecks(bool live);
 	void refreshRows(const QVector<OutputStatus> &statuses, bool live);
 	void refreshNotice(const QVector<OutputStatus> &statuses, bool live);
 	void refreshActions(const QVector<OutputStatus> &statuses, bool live);
-	void refreshLayoutCard(bool live);
+	void refreshLiveScenes(bool live);
+	void refreshEvent();
+	void refreshScenesPage(bool live);
 	void refreshDetails(const QVector<OutputStatus> &statuses);
+	void readScenes();
+	void fitLiveScenes();
 	void refreshLayout();
-	void queuePin();
-	void updatePin();
+	void showPage(Page page);
+	bool narrowRail() const;
+	void applyRail(bool animate);
+	void placeRail();
+	void foldClicked();
 	int bandBottom() const;
 	void updateChatPolling();
 	Row &rowFor(const QString &key);
@@ -81,80 +102,92 @@ private:
 	void matchTwitch(QString id, VideoSettings twitch);
 	void flash(const QString &text);
 	void setDetailsOpen(bool open, bool animate);
-	void setTab(bool chat);
 	QString formatNumber(int n) const;
 
 	ThemeColors colors_;
 	bool live_ = false;
 	bool wide_ = false;
+	// Starts narrow (slim rail), so the dock never asks for the open
+	// sidebar's width before it knows its own.
+	bool narrow_ = true;
 	bool chatDocked_ = false;
-	bool chatTab_ = false;
 	bool dockVisible_ = false;
 	bool tokenRejected_ = false;
+	Page page_ = Page::Home;
+	// A narrow dock: the sidebar opened over the page for a moment.
+	bool railPeek_ = false;
 	QString twitchNoteKey_;
 	QualityNoteDismissal aboveDismissed_;
 	bool updateNoteHidden_ = false;
+	// What applying the Studio layout would change, per scene (a dry run,
+	// read again when OBS's scenes or the layout change).
+	bool scenesDirty_ = true;
+	bool scenesKnown_ = false;
+	ApplyReport scenes_;
+	QStringList liveSceneNames_;
+	QString currentScene_;
 
-	// tabs
-	QFrame *tabs_;
-	QPushButton *streamTabButton_;
-	QPushButton *chatTabButton_;
-	QLabel *badge_;
+	// header
+	QFrame *header_;
+	QLabel *headerFox_;
+	QLabel *brand_;
+	QLabel *livePill_;
+	QLabel *headerAvatar_;
+	QLabel *headerName_;
+	QToolButton *more_;
+	QMenu *menu_;
+
+	// sidebar and pages
 	QWidget *body_;
-	QFrame *streamColumn_;
-	QWidget *streamPage_ = nullptr;
+	QHBoxLayout *bodyRow_;
+	NavRail *rail_;
+	QWidget *railSpace_;
+	QStackedWidget *pages_;
+	QWidget *homePage_;
+	QWidget *scenesPage_;
 	ChatPanel *chat_;
 
-	// band
+	// Home: one scrolling column; the main button stays below it.
+	QScrollArea *scroll_;
 	QFrame *band_;
 	QWidget *bandTopHost_;
-	QLabel *bandAvatar_;
 	Dot *liveDot_;
 	QLabel *bandTop_;
 	QLabel *bandRight_;
-	QToolButton *more_;
-	QMenu *menu_;
 	QLabel *bigState_;
 	QLabel *bandSub_;
 	QTimer clock_;
-
-	// The whole column scrolls as one; the action buttons stay in the flow
-	// right under the list and are pinned below it only when it doesn't fit.
-	QScrollArea *scroll_;
 	QWidget *flow_;
-	QVBoxLayout *flowLayout_;
-	QFrame *pinBar_;
-	QVBoxLayout *pinLayout_;
-	bool pinned_ = false;
-	bool pinQueued_ = false;
+	QLabel *homeTitle_;
 	QVBoxLayout *noticeLayout_;
 	Notice *notice_;
 	QString noticeKey_;
 	QProgressBar *noticeBar_ = nullptr;
-	QFrame *layoutCard_;
-	QLabel *layoutFox_;
-	QLabel *layoutThumb_;
-	QLabel *layoutText_;
-	QPushButton *layoutApply_;
+	QWidget *checks_;
+	CheckRow *scenesCheck_;
+	CheckRow *connectCheck_;
+	CheckRow *speedCheck_;
+	QLabel *streamTo_;
 	QFrame *list_;
 	QVBoxLayout *rowsLayout_;
 	std::map<QString, Row> rows_;
 	QFrame *emptyCard_;
 	QLabel *emptyTitle_;
 	QLabel *emptyText_;
-
-	// actions
-	QWidget *actionBar_;
-	QPushButton *goLive_;
-	QPushButton *addPlatform_;
-	QPushButton *connectLine_;
-	QLabel *connectFox_;
-	QLabel *connectChevron_;
-	QWidget *liveActions_;
-	QWidget *liveExtras_;
+	QWidget *clipRow_;
 	QPushButton *clip_;
 	QPushButton *marker_;
-	QPushButton *end_;
+	QTimer clipTimer_;
+	QLabel *liveScenesLabel_;
+	QWidget *liveScenes_;
+	QGridLayout *liveScenesGrid_;
+	std::vector<QPushButton *> sceneButtons_;
+	QFrame *eventLine_;
+	QLabel *eventIcon_;
+	QLabel *eventText_;
+	QLabel *eventTime_;
+	QWidget *liveExtras_;
+	QLabel *feedback_;
 	Disclosure *detailsToggle_;
 	QFrame *details_;
 	QLabel *uploadValue_;
@@ -169,8 +202,25 @@ private:
 	QLabel *momentsValue_;
 	QWidget *raidRow_;
 	QLabel *raidValue_;
-	QLabel *feedback_;
-	QTimer clipTimer_;
+	QFrame *bar_;
+	QPushButton *goLive_;
+	QPushButton *addPlatform_;
+	QLabel *railHint_;
+	QPushButton *end_;
+
+	// Scenes
+	QLabel *scenesNote_;
+	QFrame *scenesCard_;
+	QLabel *scenesCardTitle_;
+	QLabel *scenesCardText_;
+	QPushButton *scenesBuild_;
+	QVBoxLayout *sceneRowsLayout_;
+	std::vector<SceneRow *> sceneRows_;
+	QFrame *scenesBar_;
+	QPushButton *scenesUpdate_;
+	QPushButton *scenesNotNow_;
+	QLabel *scenesWait_;
+	QLabel *scenesKeep_;
 
 	// End stream sheet
 	QWidget *scrim_;

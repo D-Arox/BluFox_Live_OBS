@@ -142,6 +142,12 @@ void onFrontendEvent(enum obs_frontend_event event, void *)
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
 		SceneSync::instance().collectionChanged();
 		break;
+	case OBS_FRONTEND_EVENT_SCENE_CHANGED:
+	case OBS_FRONTEND_EVENT_SCENE_LIST_CHANGED:
+		// The live view's scene buttons and the Scenes page follow OBS.
+		if (g_dock)
+			g_dock->scenesChanged();
+		break;
 	case OBS_FRONTEND_EVENT_THEME_CHANGED:
 		if (g_dock)
 			g_dock->applyTheme();
