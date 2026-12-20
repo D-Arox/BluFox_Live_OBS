@@ -199,7 +199,7 @@ QString sharedRules()
 {
 	QString s = QStringLiteral(R"(
 %R QLabel { background: transparent; }
-%R QPushButton[kind] { border-radius: 8px; padding: 0 16px; font-size: 14px; font-weight: 600; }
+%R QPushButton[kind] { border-radius: 8px; padding: 0 16px; margin: 0; font-size: 14px; font-weight: 600; }
 %R QPushButton[kind="primary"] { background: @ember; color: @onEmber; border: 1px solid @ember; font-size: 15px; font-weight: 700; padding: 0 22px; }
 %R QPushButton[kind="primary"]:hover { background: @emberHover; border-color: @emberHover; }
 %R QPushButton[kind="primary"]:pressed { background: @emberPressed; border-color: @emberPressed; }
@@ -219,15 +219,15 @@ QString sharedRules()
 %R QPushButton[kind="end"]:hover { background: @badTint; }
 %R QPushButton[kind="clipped"] { background: @okTint; color: @ok; border: 1px solid @ok; font-weight: 700; }
 %R QPushButton[kind="link"] { background: transparent; border: 0; padding: 0; color: @emberText; font-size: 14px; font-weight: 600; text-decoration: underline; text-align: left; }
-%R QPushButton[h="48"] { min-height: 46px; max-height: 48px; }
-%R QPushButton[h="46"] { min-height: 42px; }
-%R QPushButton[h="44"] { min-height: 40px; }
-%R QPushButton[h="42"] { min-height: 38px; }
-%R QPushButton[h="40"] { min-height: 36px; }
-%R QPushButton[h="38"] { min-height: 34px; }
-%R QPushButton[h="36"] { min-height: 32px; }
-%R QPushButton[h="34"] { min-height: 30px; padding: 0 14px; }
-%R QPushButton[h="32"] { min-height: 28px; padding: 0 12px; font-size: 14px; }
+%R QPushButton[h="48"] { height: 46px; min-height: 46px; max-height: 48px; }
+%R QPushButton[h="46"] { height: 42px; min-height: 42px; max-height: 46px; }
+%R QPushButton[h="44"] { height: 40px; min-height: 40px; max-height: 44px; }
+%R QPushButton[h="42"] { height: 38px; min-height: 38px; max-height: 42px; }
+%R QPushButton[h="40"] { height: 36px; min-height: 36px; max-height: 40px; }
+%R QPushButton[h="38"] { height: 34px; min-height: 34px; max-height: 38px; }
+%R QPushButton[h="36"] { height: 32px; min-height: 32px; max-height: 36px; }
+%R QPushButton[h="34"] { height: 30px; min-height: 30px; max-height: 34px; padding: 0 14px; }
+%R QPushButton[h="32"] { height: 28px; min-height: 28px; max-height: 32px; padding: 0 12px; font-size: 14px; }
 %R QAbstractButton { outline: none; }
 %R QPushButton[kind][keyFocus="true"] { border: 2px solid @focus; }
 %R QPushButton[kind="link"][keyFocus="true"] { border: 0; background: @raised; }
