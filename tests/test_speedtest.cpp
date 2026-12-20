@@ -2,6 +2,9 @@
 #include "check.hpp"
 #include "speedtest.hpp"
 
+#include <algorithm>
+#include <vector>
+
 using namespace blufox;
 
 // Readings every 500 ms at 'kbps', with 'dropEvery' (0: none) and congestion.
@@ -19,6 +22,50 @@ static std::vector<SpeedSample> run(int kbps, int seconds, int droppedPerSecond 
 		out.push_back(s);
 	}
 	return out;
+}
+
+// A ramp like the plugin runs it: readings every 500 ms, each step at its
+// rate. 'lineKbps' is what the line carries: above it the test sees drops
+// and congestion and gets only the line's rate through. 'encoderKbps' is the
+// most the encoder makes (0: whatever is asked). The ramp stops like the
+// plugin does: after the first step it should not step up from.
+struct Ramp {
+	std::vector<SpeedSample> samples;
+	size_t steps = 0;
+};
+
+static Ramp ramp(int plannedKbps, int lineKbps, int encoderKbps = 0, double congestionWhenFull = 0.8)
+{
+	Ramp r;
+	const std::vector<int> ladder = speedTestLadder(plannedKbps);
+	SpeedSample s;
+	double bytes = 0.0;
+	double dropped = 0.0;
+	size_t step = 0;
+	for (long long ms = 500;; ms += 500) {
+		const int target = ladder[step];
+		const int sent = encoderKbps > 0 ? std::min(target, encoderKbps) : target;
+		const bool full = sent > lineKbps;
+		const int through = full ? lineKbps : sent;
+		bytes += through * 1000.0 / 8.0 / 2.0;
+		if (full)
+			dropped += 15.0 * 0.2; // a fifth of the frames
+		s.ms = ms;
+		s.bytes = static_cast<unsigned long long>(bytes);
+		s.totalFrames = static_cast<int>(ms * 60 / 1000);
+		s.droppedFrames = static_cast<int>(dropped);
+		s.congestion = full ? congestionWhenFull : 0.0;
+		s.targetKbps = target;
+		r.samples.push_back(s);
+		if (ms < speedTestStepEndMs(step))
+			continue;
+		const std::vector<SpeedStep> steps = speedTestSteps(r.samples);
+		if (step + 1 >= ladder.size() || !speedTestShouldStepUp(steps.back()))
+			break;
+		++step;
+	}
+	r.steps = step + 1;
+	return r;
 }
 
 int main()
@@ -46,20 +93,32 @@ int main()
 	CHECK(bandwidthTestKey("").empty());
 	CHECK(bandwidthTestKey("   ").empty());
 
-	// Test bitrate: half again the plan, so a clean run shows real room,
-	// within bounds (never above 20 Mbit/s on Twitch's test ingest)
-	CHECK_EQ(speedTestTargetKbps(0), kSpeedTestMinKbps);
-	CHECK_EQ(speedTestTargetKbps(-5), kSpeedTestMinKbps);
-	CHECK_EQ(speedTestTargetKbps(3000), kSpeedTestMinKbps); // 4500 is below the minimum
-	CHECK_EQ(speedTestTargetKbps(4000), 6000);
-	CHECK_EQ(speedTestTargetKbps(5800), 8700); // the 2-platform case from the beta report
-	CHECK_EQ(speedTestTargetKbps(10000), 15000);
-	CHECK_EQ(speedTestTargetKbps(13333), 19999);
-	CHECK_EQ(speedTestTargetKbps(13334), kSpeedTestMaxKbps);
-	CHECK_EQ(speedTestTargetKbps(50000), kSpeedTestMaxKbps);
-	CHECK_EQ(kSpeedTestMaxKbps, 20000);
-	CHECK_EQ(kSpeedTestSeconds, 15);
-	CHECK(speedTestTargetKbps(5800) > 5800);
+	// The ramp: from what the platforms need (at least 6 Mbit/s), up by half
+	// each step, the last step exactly the ceiling
+	CHECK(speedTestLadder(0) == std::vector<int>({6000, 9000, 13500, 20500, 31000, 46500, 50000}));
+	CHECK(speedTestLadder(-5) == speedTestLadder(0));
+	CHECK(speedTestLadder(3000) == speedTestLadder(0)); // below the minimum
+	CHECK(speedTestLadder(18400) == std::vector<int>({18500, 28000, 42000, 50000}));
+	CHECK(speedTestLadder(5320).front() == 6000);
+	CHECK(speedTestLadder(6001).front() == 6500); // rounded up, never below the plan
+	CHECK(speedTestLadder(50000) == std::vector<int>({50000}));
+	CHECK(speedTestLadder(90000) == std::vector<int>({50000}));
+	CHECK_EQ(kSpeedTestCeilingKbps, 50000);
+	for (int planned : {0, 5800, 12000, 18400, 33000, 49999}) {
+		const std::vector<int> ladder = speedTestLadder(planned);
+		CHECK(!ladder.empty() && ladder.back() == kSpeedTestCeilingKbps);
+		CHECK(ladder.front() >= planned && ladder.front() >= kSpeedTestMinKbps);
+		for (size_t i = 1; i < ladder.size(); ++i)
+			CHECK(ladder[i] > ladder[i - 1] && ladder[i] * 2 <= ladder[i - 1] * 3 + 1000);
+		// The whole test stays at 30 seconds or less
+		CHECK(speedTestDurationMs(ladder.size()) <= 30000);
+	}
+	// Step times: warm-up and the first step, then 3 seconds each
+	CHECK_EQ(speedTestStepEndMs(0), 8000LL);
+	CHECK_EQ(speedTestStepEndMs(1), 11000LL);
+	CHECK_EQ(speedTestDurationMs(speedTestLadder(0).size()), 26000LL);
+	CHECK_EQ(speedTestDurationMs(1), 8000LL);
+	CHECK_EQ(speedTestDurationMs(0), 0LL);
 
 	// What to test against, and why not
 	SpeedTestBlock block = SpeedTestBlock::None;
@@ -95,6 +154,113 @@ int main()
 	CHECK(evaluateSpeedTest(run(12000, 6)).verdict == SpeedVerdict::Failed);
 	CHECK(evaluateSpeedTest(run(0, 15)).verdict == SpeedVerdict::Failed);
 	CHECK(evaluateSpeedTest({}).verdict == SpeedVerdict::Failed);
+
+	// The ramp. A line faster than the ceiling: every step clean, the test
+	// stops at 50 Mbit/s and says "at least 50"
+	{
+		const Ramp r = ramp(0, 300000);
+		CHECK_EQ(r.steps, speedTestLadder(0).size());
+		CHECK(r.samples.back().ms <= 30000);
+		const SpeedResult res = evaluateSpeedTest(r.samples);
+		CHECK(res.verdict == SpeedVerdict::AtLeast);
+		CHECK(res.reachedCeiling);
+		CHECK(res.measuredKbps >= 49000 && res.measuredKbps <= 51000);
+		CHECK_EQ(res.stepsRun, static_cast<int>(r.steps));
+		CHECK(res.suggestedUploadKbps <= res.measuredKbps && res.suggestedUploadKbps % 100 == 0);
+	}
+	// A 23 Mbit/s line: clean at 6, 9, 13.5 and 20.5, frames dropped at 31.
+	// The test stops there and reports about 23, the line's limit
+	{
+		const Ramp r = ramp(0, 23000);
+		CHECK_EQ(r.steps, 5u);
+		const std::vector<SpeedStep> steps = speedTestSteps(r.samples);
+		CHECK_EQ(steps.size(), 5u);
+		for (size_t i = 0; i < 4; ++i)
+			CHECK(steps[i].clean());
+		CHECK(steps[4].drops && steps[4].congested && !steps[4].clean());
+		CHECK(steps[3].carriedKbps >= 20000 && steps[3].carriedKbps <= 21000);
+		const SpeedResult res = evaluateSpeedTest(r.samples);
+		CHECK(res.verdict == SpeedVerdict::Limited);
+		CHECK(!res.reachedCeiling);
+		CHECK(res.measuredKbps >= 22500 && res.measuredKbps <= 23500);
+		// 18.4 Mbit/s for Twitch and YouTube together: fits (80 %), but
+		// tight. 12 Mbit/s: fits with room.
+		CHECK(speedTestMessage(res, 18400) == SpeedMessage::Tight);
+		CHECK(speedTestMessage(res, 12000) == SpeedMessage::Fits);
+	}
+	// Drops at a step without congestion still end the ramp there
+	{
+		const Ramp r = ramp(0, 16000, 0, 0.0);
+		const SpeedResult res = evaluateSpeedTest(r.samples);
+		CHECK_EQ(r.steps, 4u); // 6, 9, 13.5 clean; 20.5 dropped frames
+		CHECK(res.verdict == SpeedVerdict::Limited);
+		CHECK(res.measuredKbps >= 15500 && res.measuredKbps <= 16500);
+	}
+	// Congestion alone (no drops yet) ends it too
+	{
+		std::vector<SpeedSample> samples = ramp(0, 300000).samples;
+		for (SpeedSample &s : samples)
+			if (s.targetKbps == 20500)
+				s.congestion = 0.5;
+		const std::vector<SpeedStep> steps = speedTestSteps(samples);
+		CHECK(steps[3].congested && !steps[3].drops && !speedTestShouldStepUp(steps[3]));
+		const SpeedResult res = evaluateSpeedTest(samples);
+		CHECK(res.verdict == SpeedVerdict::Limited);
+		CHECK(res.measuredKbps >= 20000 && res.measuredKbps <= 21000);
+		CHECK_EQ(res.stepsRun, 4); // the steps after it say nothing more
+	}
+	// A line slower than the first step: limited in the first step, which
+	// alone is long enough to measure
+	{
+		const Ramp r = ramp(18400, 9000);
+		CHECK_EQ(r.steps, 1u);
+		const SpeedResult res = evaluateSpeedTest(r.samples);
+		CHECK(res.verdict == SpeedVerdict::Limited);
+		CHECK(res.measuredKbps >= 8800 && res.measuredKbps <= 9200);
+		CHECK(speedTestMessage(res, 18400) == SpeedMessage::TooSlow);
+	}
+	// The encoder can't make more than 10 Mbit/s (the line could): the ramp
+	// stops, the result is a lower bound, never "too slow"
+	{
+		const Ramp r = ramp(0, 300000, 10000);
+		CHECK_EQ(r.steps, 3u); // 6, 9 clean; 13.5 sent only 10: no point going on
+		const SpeedResult res = evaluateSpeedTest(r.samples);
+		CHECK(res.verdict == SpeedVerdict::AtLeast);
+		CHECK(!res.reachedCeiling);
+		CHECK(res.measuredKbps >= 9800 && res.measuredKbps <= 10200);
+		CHECK(speedTestMessage(res, 18400) == SpeedMessage::NotShown);
+	}
+	// The settling half second after a step up is not measured, so a burst
+	// from the step before doesn't count for the new step
+	{
+		std::vector<SpeedSample> samples = ramp(0, 300000).samples;
+		const std::vector<SpeedStep> before = speedTestSteps(samples);
+		for (size_t i = 1; i < samples.size(); ++i)
+			if (samples[i].targetKbps != samples[i - 1].targetKbps)
+				for (size_t j = i; j < samples.size(); ++j)
+					samples[j].bytes += 5000000; // a 40 Mbit burst in the first half second
+		const std::vector<SpeedStep> after = speedTestSteps(samples);
+		CHECK_EQ(before.size(), after.size());
+		for (size_t i = 0; i < before.size(); ++i)
+			CHECK_EQ(before[i].carriedKbps, after[i].carriedKbps);
+	}
+	// A ramp cut short in its first step (connection lost): no result
+	{
+		std::vector<SpeedSample> samples = ramp(0, 300000).samples;
+		samples.resize(12); // 6 seconds
+		CHECK(evaluateSpeedTest(samples).verdict == SpeedVerdict::Failed);
+	}
+	// Cut short later: the steps done still count (a lower bound)
+	{
+		std::vector<SpeedSample> samples = ramp(0, 300000).samples;
+		size_t keep = 0;
+		while (keep < samples.size() && samples[keep].ms <= speedTestStepEndMs(2))
+			++keep;
+		samples.resize(keep);
+		const SpeedResult res = evaluateSpeedTest(samples);
+		CHECK(res.verdict == SpeedVerdict::AtLeast && !res.reachedCeiling);
+		CHECK(res.measuredKbps >= 13000 && res.measuredKbps <= 14000);
+	}
 
 	// What the result says. A clean run (AtLeast) is a lower bound: it fits
 	// when it carried what the platforms need, and it never says "too slow".
@@ -141,7 +307,8 @@ int main()
 
 	// End to end: a clean run at the target for 5.8 Mbit/s fits; a congested
 	// run that only got 5 Mbit/s through is too slow.
-	CHECK(speedTestMessage(evaluateSpeedTest(run(speedTestTargetKbps(5800), 15)), 5800) == SpeedMessage::Handled);
+	CHECK(speedTestMessage(evaluateSpeedTest(run(speedTestLadder(5800).front(), 15)), 5800) ==
+	      SpeedMessage::Handled);
 	CHECK(speedTestMessage(evaluateSpeedTest(run(5000, 15, 0, 0.6)), 5800) == SpeedMessage::TooSlow);
 	CHECK(speedTestMessage(evaluateSpeedTest(run(5000, 15, 2)), 5800) == SpeedMessage::TooSlow);
 

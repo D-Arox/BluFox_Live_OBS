@@ -170,6 +170,65 @@ UploadVerdict uploadVerdict(int totalKbps, int uploadKbps, UploadBound bound = U
 UploadAssessment assessUpload(const std::vector<OutputLoad> &outputs, int uploadKbps,
 			      UploadBound bound = UploadBound::Measured);
 
+// ---------------------------------------------------------------------------
+// What Go live sends
+
+// The bitrate of OBS's stream encoder in Advanced output mode: the value
+// saved in the profile (streamEncoder.json) or, when none is saved there,
+// the encoder's own default (OBS saves only values that were changed; x264's
+// default is 6000 kbps, NVENC's 10000 kbps). <= 0 means "not there"; with
+// neither, OBS's Simple mode default of 2500 kbps.
+int streamEncoderBitrateKbps(int savedKbps, int encoderDefaultKbps);
+
+// "1920x1080" -> 1920 and 1080 (OBS's "RescaleRes"). False for anything else.
+bool parseResolution(const std::string &text, int &width, int &height);
+
+// OBS's own stream, as Go live would start it.
+struct GoLiveMain {
+	bool configured = false; // Settings -> Stream has a server and key
+	bool withGoLive = true;  // Go live starts OBS's stream too (the dock's switch)
+	Platform platform = Platform::Custom;
+	VideoSettings video; // what OBS's stream encoder sends
+	int audioKbps = 160;
+	int audioTrack = 1;
+};
+
+// One platform added in the plugin.
+struct GoLiveDestination {
+	std::string id;
+	std::string name;
+	Platform platform = Platform::Custom;
+	bool enabled = true;
+	bool startWithObs = true; // switched on for Go live
+	bool hasKey = true;       // without a key it can't start
+	EncoderMode mode = EncoderMode::Auto;
+	VideoSettings wanted; // its own settings (OutputManager::wantedSettings)
+	bool onMainCanvas = true;
+	int audioKbps = 160;
+	int audioTrack = 1;
+};
+
+struct GoLiveStream {
+	std::string id; // empty: OBS's own stream
+	std::string name;
+	Platform platform = Platform::Custom;
+	bool isMain = false;
+	bool sharesMainEncoder = false;
+	VideoSettings video; // what it really sends
+	int audioKbps = 0;
+	int totalKbps() const;
+};
+
+// Every stream Go live starts, with what each one sends: OBS's own stream
+// (when it joins and can start) and every switched-on platform with a key.
+// A platform that shares OBS's encoder sends OBS's bitrate (and OBS's audio
+// when it uses the same track), but it is still a full upload of its own:
+// every platform gets its own copy over the line. Nothing is counted twice.
+std::vector<GoLiveStream> goLiveStreams(const GoLiveMain &main, const std::vector<GoLiveDestination> &destinations);
+
+// What they need together.
+int goLiveTotalKbps(const std::vector<GoLiveStream> &streams);
+
 // True when OBS's own stream to Twitch is above what Twitch's broadcasting
 // guidelines list for a stream from OBS (1080p60). Not when OBS uses Twitch's
 // Enhanced Broadcasting, where Twitch sets the qualities itself.

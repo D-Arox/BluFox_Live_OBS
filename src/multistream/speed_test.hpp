@@ -27,14 +27,16 @@ public:
 
 	// Why the test can't run right now (None: it can) and what it would use.
 	SpeedTestBlock check(SpeedTestSource *source = nullptr) const;
-	// Starts the test at 'targetKbps'. False when it can't run (see check()).
-	bool start(int targetKbps);
+	// Starts the test, ramping up from 'plannedTotalKbps' (what Go live would
+	// send) to kSpeedTestCeilingKbps. False when it can't run (see check()).
+	bool start(int plannedTotalKbps);
 	// Stops a running test; 'failed' is emitted with SpeedTest.Cancelled.
 	void cancel();
 	bool running() const { return running_; }
 
 signals:
-	void progress(int secondsLeft);
+	// 'permille' of the longest possible test has passed; it sends 'kbps' now.
+	void progress(int permille, int kbps);
 	void finished(blufox::SpeedResult result);
 	void failed(const QString &textKey);
 
@@ -43,6 +45,8 @@ private:
 	SpeedTestPlan plan(QString *destinationId) const;
 	void begin(const std::string &server, std::string &key);
 	void sample();
+	void setBitrate(int kbps);
+	void finish(const std::vector<SpeedSample> &samples);
 	void fail(const QString &textKey);
 	void teardown();
 	static void onStop(void *data, calldata_t *cd);
@@ -55,7 +59,11 @@ private:
 	qint64 startMs_ = 0;
 	std::vector<SpeedSample> samples_;
 	bool running_ = false;
-	int targetKbps_ = 0;
+	std::vector<int> ladder_; // the rates it steps through
+	size_t step_ = 0;         // the one it sends now
+	// Readings of the steps already done (all clean: it only steps up after
+	// a clean one). They still count when the connection drops later.
+	size_t doneSamples_ = 0;
 };
 
 } // namespace blufox

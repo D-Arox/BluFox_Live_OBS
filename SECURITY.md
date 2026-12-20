@@ -74,9 +74,11 @@ chat is open in a visible dock.
 ### The upload test
 
 The setup can measure your upload. It never uses a third-party speed test service. When you click
-**Measure my upload with Twitch**, the plugin sends a 15-second test stream to your own Twitch ingest server with your
-Twitch stream key plus `?bandwidthtest=true` (Twitch's bandwidth test mode: Twitch takes the video and does not show
-it on your channel). It uses OBS's own stream settings when they are Twitch, otherwise a Twitch platform you added here.
+**Measure my upload with Twitch**, the plugin sends a test stream of up to 26 seconds to your own Twitch ingest server
+with your Twitch stream key plus `?bandwidthtest=true` (Twitch's bandwidth test mode: Twitch takes the video and does
+not show it on your channel). Its bitrate steps up from what your platforms need to at most 50 Mbit/s and stops at the
+first step your line can't carry cleanly. It uses OBS's own stream settings when they are Twitch, otherwise a Twitch
+platform you added here.
 
 - It only runs against Twitch's own ingest servers (`*.twitch.tv`, `*.contribute.live-video.net`), because on any
   other server a test would be a real, public stream.

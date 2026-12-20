@@ -124,10 +124,11 @@ Errors from the action routes are shown in plain language: `409 not_live` → "W
 ## Other destinations
 
 - **Profile picture:** `https://static-cdn.jtvnw.net/…` only, see above.
-- **Upload test (setup, only when you click it):** a 15-second RTMP(S) test stream to your own Twitch ingest server
-  (`*.twitch.tv` or `*.contribute.live-video.net` only), with your Twitch stream key plus `?bandwidthtest=true`
-  (Twitch's bandwidth test mode, not shown on your channel). Only while nothing is live. No speed test service, nothing
-  to BluFox. See [SECURITY.md](../SECURITY.md).
+- **Upload test (setup, only when you click it):** an RTMP(S) test stream of up to 26 seconds to your own Twitch ingest
+  server (`*.twitch.tv` or `*.contribute.live-video.net` only), with your Twitch stream key plus `?bandwidthtest=true`
+  (Twitch's bandwidth test mode, not shown on your channel). Its bitrate steps up from what your platforms need to at
+  most 50 Mbit/s and stops at the first step your line can't carry cleanly. Only while nothing is live. No speed test
+  service, nothing to BluFox. See [SECURITY.md](../SECURITY.md).
 
 ## What the plugin never sends to BluFox
 

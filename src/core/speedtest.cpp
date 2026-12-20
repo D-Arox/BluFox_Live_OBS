@@ -35,11 +35,32 @@ std::string bandwidthTestKey(std::string_view key)
 	return out;
 }
 
-int speedTestTargetKbps(int plannedTotalKbps)
+std::vector<int> speedTestLadder(int plannedTotalKbps)
 {
-	const long long planned = plannedTotalKbps > 0 ? plannedTotalKbps : 0;
-	const long long withRoom = planned + planned / 2; // 50 % above the plan
-	return static_cast<int>(std::clamp<long long>(withRoom, kSpeedTestMinKbps, kSpeedTestMaxKbps));
+	auto roundUp = [](long long kbps) {
+		return (kbps + 499) / 500 * 500;
+	};
+	long long rate =
+		std::clamp<long long>(roundUp(std::max(0, plannedTotalKbps)), kSpeedTestMinKbps, kSpeedTestCeilingKbps);
+	std::vector<int> ladder;
+	for (;;) {
+		ladder.push_back(static_cast<int>(rate));
+		if (rate >= kSpeedTestCeilingKbps)
+			break;
+		rate = std::min<long long>(roundUp(rate + rate / 2), kSpeedTestCeilingKbps);
+	}
+	return ladder;
+}
+
+long long speedTestStepEndMs(size_t index)
+{
+	return (kSpeedTestWarmupSeconds + kSpeedTestFirstStepSeconds) * 1000LL +
+	       static_cast<long long>(index) * kSpeedTestStepSeconds * 1000LL;
+}
+
+long long speedTestDurationMs(size_t steps)
+{
+	return steps == 0 ? 0 : speedTestStepEndMs(steps - 1);
 }
 
 SpeedTestSource pickSpeedTestSource(const SpeedTestPlan &plan, SpeedTestBlock &block)
@@ -61,40 +82,92 @@ SpeedTestSource pickSpeedTestSource(const SpeedTestPlan &plan, SpeedTestBlock &b
 	return SpeedTestSource::None;
 }
 
+std::vector<SpeedStep> speedTestSteps(const std::vector<SpeedSample> &samples)
+{
+	std::vector<SpeedStep> steps;
+	const long long warmupMs = kSpeedTestWarmupSeconds * 1000LL;
+	size_t begin = 0;
+	while (begin < samples.size()) {
+		size_t end = begin; // one past the step's last reading
+		while (end < samples.size() && samples[end].targetKbps == samples[begin].targetKbps)
+			++end;
+		SpeedStep step;
+		step.targetKbps = samples[begin].targetKbps;
+		// The first step is measured after the warm-up; a later one from half
+		// a second after the step up (the reading before it is the switch).
+		const SpeedSample *switchAt = begin > 0 ? &samples[begin - 1] : nullptr;
+		const long long fromMs = std::max(warmupMs, switchAt ? switchAt->ms + kSpeedTestSettleMs : 0LL);
+		const SpeedSample *first = nullptr;
+		if (switchAt && switchAt->ms >= fromMs)
+			first = switchAt;
+		double congestionSum = 0.0;
+		int congestionCount = 0;
+		for (size_t i = begin; i < end; ++i) {
+			const SpeedSample &s = samples[i];
+			if (s.ms < fromMs)
+				continue;
+			if (!first)
+				first = &s;
+			congestionSum += s.congestion;
+			++congestionCount;
+		}
+		const SpeedSample &last = samples[end - 1];
+		if (first && last.ms > first->ms && last.bytes >= first->bytes) {
+			step.windowMs = last.ms - first->ms;
+			const double seconds = static_cast<double>(step.windowMs) / 1000.0;
+			step.carriedKbps = static_cast<int>(static_cast<double>(last.bytes - first->bytes) * 8.0 /
+							    1000.0 / seconds);
+			const int frames = last.totalFrames - first->totalFrames;
+			const int dropped = last.droppedFrames - first->droppedFrames;
+			step.drops = frames > 0 && dropped * 100 > frames; // more than 1 %
+			step.congested = congestionCount > 0 && congestionSum / congestionCount > 0.25;
+		}
+		steps.push_back(step);
+		begin = end;
+	}
+	return steps;
+}
+
+bool speedTestShouldStepUp(const SpeedStep &step)
+{
+	return step.clean() && step.targetKbps > 0 &&
+	       static_cast<long long>(step.carriedKbps) * 100 >= static_cast<long long>(step.targetKbps) * 80;
+}
+
 SpeedResult evaluateSpeedTest(const std::vector<SpeedSample> &samples)
 {
 	SpeedResult result;
-	const long long warmupMs = kSpeedTestWarmupSeconds * 1000LL;
-	const SpeedSample *first = nullptr;
-	const SpeedSample *last = nullptr;
-	double congestionSum = 0.0;
-	int congestionCount = 0;
-	for (const SpeedSample &s : samples) {
-		if (s.ms < warmupMs)
+	long long measuredMs = 0;
+	int best = 0;
+	int topCleanTarget = 0;
+	bool limited = false;
+	int limitedKbps = 0;
+	for (const SpeedStep &step : speedTestSteps(samples)) {
+		if (step.windowMs <= 0)
 			continue;
-		if (!first)
-			first = &s;
-		last = &s;
-		congestionSum += s.congestion;
-		++congestionCount;
+		measuredMs += step.windowMs;
+		++result.stepsRun;
+		if (!step.clean()) {
+			// Drops or congestion: this is about where the line ends.
+			// Higher steps (there should be none) say nothing more.
+			limited = true;
+			limitedKbps = step.carriedKbps;
+			break;
+		}
+		best = std::max(best, step.carriedKbps);
+		topCleanTarget = std::max(topCleanTarget, step.targetKbps);
 	}
 	// At least 5 seconds of readings after the warm-up.
-	if (!first || !last || last->ms - first->ms < 5000 || last->bytes < first->bytes)
-		return result;
-	const double seconds = static_cast<double>(last->ms - first->ms) / 1000.0;
-	const double kbps = static_cast<double>(last->bytes - first->bytes) * 8.0 / 1000.0 / seconds;
-	result.measuredKbps = static_cast<int>(kbps);
-
-	const int frames = last->totalFrames - first->totalFrames;
-	const int dropped = last->droppedFrames - first->droppedFrames;
-	const bool drops = frames > 0 && dropped * 100 > frames; // more than 1 %
-	const bool congested = congestionCount > 0 && congestionSum / congestionCount > 0.25;
+	if (measuredMs < 5000)
+		return SpeedResult();
+	result.measuredKbps = limited ? std::max(best, limitedKbps) : best;
+	if (result.measuredKbps <= 0)
+		return SpeedResult();
 	// Without drops or congestion the line carried everything the test sent,
 	// so the upload is at least that fast (it may well be faster).
-	result.verdict = (drops || congested) ? SpeedVerdict::Limited : SpeedVerdict::AtLeast;
+	result.verdict = limited ? SpeedVerdict::Limited : SpeedVerdict::AtLeast;
+	result.reachedCeiling = !limited && topCleanTarget >= kSpeedTestCeilingKbps;
 	result.suggestedUploadKbps = (result.measuredKbps / 100) * 100;
-	if (result.measuredKbps <= 0)
-		result.verdict = SpeedVerdict::Failed;
 	return result;
 }
 

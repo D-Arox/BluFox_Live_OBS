@@ -120,8 +120,10 @@ private:
 	// Ready
 	QProgressBar *checkBar_;
 	QLabel *checkText_;
+	QLabel *checkStep_; // the rate the test sends now
 	QTimer checkTicker_;
 	qint64 checkStartMs_ = 0;
+	qint64 checkDurationMs_ = 0; // the longest the running test can take
 	QVBoxLayout *resultLayout_;
 	QString lowerId_;
 	int lowerHeight_ = 0;

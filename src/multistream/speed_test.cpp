@@ -14,6 +14,9 @@
 #include <QDateTime>
 #include <QMetaObject>
 
+#include <algorithm>
+#include <cstddef>
+
 namespace blufox {
 
 namespace {
@@ -90,7 +93,7 @@ SpeedTestBlock SpeedTest::check(SpeedTestSource *source) const
 	return block;
 }
 
-bool SpeedTest::start(int targetKbps)
+bool SpeedTest::start(int plannedTotalKbps)
 {
 	if (running_)
 		return true;
@@ -101,9 +104,11 @@ bool SpeedTest::start(int targetKbps)
 	if (source == SpeedTestSource::None)
 		return false;
 	running_ = true;
-	targetKbps_ = targetKbps;
+	ladder_ = speedTestLadder(plannedTotalKbps);
+	step_ = 0;
+	doneSamples_ = 0;
 	samples_.clear();
-	emit progress(kSpeedTestSeconds);
+	emit progress(0, ladder_.front());
 	if (source == SpeedTestSource::MainStream) {
 		// OBS's own Twitch key, sent only to OBS's own Twitch server.
 		obs_service_t *service = obs_frontend_get_streaming_service();
@@ -159,7 +164,7 @@ void SpeedTest::begin(const std::string &server, std::string &key)
 	obs_output_set_reconnect_settings(output_, 0, 0); // a test never reconnects
 
 	// The test can only show what it sends, so the encoder must really send
-	// the target, also for a still or black scene that would otherwise
+	// each step's rate, also for a still or black scene that would otherwise
 	// compress to almost nothing. x264 in CBR does: OBS turns on x264's
 	// filler data for CBR, and the options below ask for it again (HRD in CBR
 	// mode pads to the bitrate as well, also on x264 builds without the
@@ -167,7 +172,7 @@ void SpeedTest::begin(const std::string &server, std::string &key)
 	// fast preset so the test costs little CPU.
 	obs_data_t *vs = obs_data_create();
 	obs_data_set_string(vs, "rate_control", "CBR");
-	obs_data_set_int(vs, "bitrate", targetKbps_);
+	obs_data_set_int(vs, "bitrate", ladder_[step_]);
 	obs_data_set_bool(vs, "use_bufsize", false); // VBV buffer = bitrate: an even stream
 	obs_data_set_int(vs, "keyint_sec", 2);
 	obs_data_set_string(vs, "preset", "veryfast");
@@ -200,7 +205,7 @@ void SpeedTest::begin(const std::string &server, std::string &key)
 		fail(QStringLiteral("SpeedTest.Error.Connect"));
 		return;
 	}
-	obs_log(LOG_INFO, "upload test started (%d kbps)", targetKbps_);
+	obs_log(LOG_INFO, "upload test started (%d kbps, up to %d kbps)", ladder_.front(), ladder_.back());
 	timer_.start();
 }
 
@@ -214,10 +219,22 @@ void SpeedTest::onStop(void *data, calldata_t *cd)
 		[self, code] {
 			if (!self->running_)
 				return;
-			if (code == OBS_OUTPUT_INVALID_STREAM)
+			if (code == OBS_OUTPUT_INVALID_STREAM) {
 				self->fail(QStringLiteral("SpeedTest.Error.Key"));
-			else
-				self->fail(QStringLiteral("SpeedTest.Error.Connect"));
+				return;
+			}
+			// Steps already done were clean: what they carried still holds
+			// (as a lower bound) when the connection ends at a higher rate.
+			const std::vector<SpeedSample> done(self->samples_.begin(),
+							    self->samples_.begin() +
+								    static_cast<std::ptrdiff_t>(self->doneSamples_));
+			if (evaluateSpeedTest(done).verdict != SpeedVerdict::Failed) {
+				obs_log(LOG_INFO, "upload test: the connection ended at %d kbps",
+					self->ladder_[self->step_]);
+				self->finish(done);
+				return;
+			}
+			self->fail(QStringLiteral("SpeedTest.Error.Connect"));
 		},
 		Qt::QueuedConnection);
 }
@@ -237,15 +254,40 @@ void SpeedTest::sample()
 	s.droppedFrames = obs_output_get_frames_dropped(output_);
 	s.totalFrames = obs_output_get_total_frames(output_);
 	s.congestion = static_cast<double>(obs_output_get_congestion(output_));
+	s.targetKbps = ladder_[step_];
 	samples_.push_back(s);
-	const int left = kSpeedTestSeconds - static_cast<int>(elapsed / 1000);
-	emit progress(left > 0 ? left : 0);
-	if (elapsed < kSpeedTestSeconds * 1000LL)
+	const long long longest = speedTestDurationMs(ladder_.size());
+	emit progress(static_cast<int>(std::min<long long>(1000, elapsed * 1000 / std::max(1LL, longest))),
+		      ladder_[step_]);
+	if (elapsed < speedTestStepEndMs(step_))
 		return;
-	const SpeedResult result = evaluateSpeedTest(samples_);
+	// The step is done: up to the next rate while the line keeps up.
+	const std::vector<SpeedStep> steps = speedTestSteps(samples_);
+	if (step_ + 1 < ladder_.size() && !steps.empty() && speedTestShouldStepUp(steps.back())) {
+		doneSamples_ = samples_.size();
+		++step_;
+		setBitrate(ladder_[step_]);
+		return;
+	}
+	finish(samples_);
+}
+
+void SpeedTest::setBitrate(int kbps)
+{
+	// The same as OBS's own dynamic bitrate: x264 takes a new rate while it runs.
+	obs_data_t *vs = obs_encoder_get_settings(video_);
+	obs_data_set_int(vs, "bitrate", kbps);
+	obs_encoder_update(video_, vs);
+	obs_data_release(vs);
+}
+
+void SpeedTest::finish(const std::vector<SpeedSample> &samples)
+{
+	const SpeedResult result = evaluateSpeedTest(samples);
+	const int top = ladder_.empty() ? 0 : ladder_[step_];
 	teardown();
-	obs_log(LOG_INFO, "upload test finished (%d kbps sent, %d kbps carried, %s)", targetKbps_, result.measuredKbps,
-		result.verdict == SpeedVerdict::AtLeast   ? "clean"
+	obs_log(LOG_INFO, "upload test finished (up to %d kbps sent, %d kbps carried, %s)", top, result.measuredKbps,
+		result.verdict == SpeedVerdict::AtLeast   ? (result.reachedCeiling ? "clean to the ceiling" : "clean")
 		: result.verdict == SpeedVerdict::Limited ? "limited"
 							  : "failed");
 	if (result.verdict == SpeedVerdict::Failed)
