@@ -138,6 +138,8 @@ public:
 	void setPlatform(Platform p, const QString &name);
 	// Empty text hides the subline. tone: "", "warn" or "bad".
 	void setSub(const QString &text, const char *tone = "", bool spin = false, const QColor &spinColor = QColor());
+	// The subline wraps onto a second line instead of being cut off.
+	void setSubWraps(bool wrap);
 	void setLast(bool last);
 	void setConfirming(bool on);
 	QHBoxLayout *right() { return right_; }

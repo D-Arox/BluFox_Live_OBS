@@ -95,6 +95,7 @@ target_sources(
     src/ui/scene_builder.cpp
     src/ui/scene_thumb.cpp
     src/ui/dock.cpp
+    src/ui/dock_parts.cpp
     src/ui/settings_dialog.cpp
     src/ui/wizard.cpp
     src/ui/resources.qrc

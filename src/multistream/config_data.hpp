@@ -54,6 +54,11 @@ struct ConfigData {
 	// Go live starts OBS's own stream too (the OBS stream row's switch).
 	bool mainWithGoLive = true;
 	bool dockDetailsOpen = false;
+	// The dock's sidebar with its words (true) or as a slim rail of icons:
+	// one choice for before the stream and one for while live (it folds
+	// away when you go live until you open it there).
+	bool dockRailOpen = true;
+	bool dockRailOpenLive = false;
 	// "Not now" on the Twitch quality note: the settings it was dismissed
 	// for. The note comes back when they change.
 	QString twitchNoteDismissed;

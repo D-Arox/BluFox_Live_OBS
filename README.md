@@ -15,11 +15,15 @@ Your video goes from your PC to each platform directly; it never passes through 
   live.
 - **Per output:** resolution, bitrate, encoder, audio track, stream delay, and the canvas to stream (for example a
   vertical canvas from another plugin, on OBS 31.1 and newer). These sit behind *Advanced*; the defaults just work.
-- **A dock made for a glance.** A status band (grey *Offline*, red with the live time), your platforms as switches
-  with a coloured word (*Live*, *Starting*, *Reconnecting*, a problem in red with *Fix*), and one button. Upload,
-  dropped frames, chat speed, the next ad and moments sit under *Details*; settings, the internet test, setup and help
-  in the band's "…" menu. Anything that can't be used right now is hidden, not greyed out. Widen the dock past 760 px
-  and the chat moves into a second column; *Docks → BluFox Live Chat* gives the chat a dock of its own.
+- **A dock made for a glance.** A sidebar (Home, Scenes, Chat, Settings) with its words before the stream; it folds
+  into a slim row of icons when you go live, and you can open or fold it any time (the dock remembers). Before the
+  stream, *Ready when you are* lists what is left (changes from the website, the internet test, connecting BluFox),
+  your platforms as switches and one *Go live* button that always stays in view. While live, a red band with the live
+  time, each platform with its health and switch, *Clip* and *Marker*, your scenes as buttons, the last raid and *End
+  stream*. Upload, dropped frames, chat speed, the next ad and moments sit under *Details*; settings, the internet
+  test, setup and help in the header's "…" menu. Anything that can't be used right now is hidden, not greyed out.
+  Widen the dock past 760 px and the chat moves into a second column; *Docks → BluFox Live Chat* gives the chat a
+  dock of its own.
 - **Dropped frames in plain language.** Per platform: is it the network, the encoder or OBS's rendering, and what to
   do about it.
 - **Twitch rules.** Warns when another platform would look better than Twitch.

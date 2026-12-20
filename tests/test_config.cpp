@@ -21,6 +21,8 @@ int main()
 	data.betaUpdates = 1;
 	data.mainWithGoLive = false;
 	data.dockDetailsOpen = true;
+	data.dockRailOpen = false;
+	data.dockRailOpenLive = true;
 	data.twitchNoteDismissed = QStringLiteral("1440p60/1080p60");
 	data.reopenObsAfterUpdate = false;
 	data.scenesCollection = QStringLiteral("BluFox Live 2");
@@ -73,6 +75,8 @@ int main()
 		CHECK_EQ(back.betaUpdates, 1);
 		CHECK(!back.mainWithGoLive);
 		CHECK(back.dockDetailsOpen);
+		CHECK(!back.dockRailOpen);
+		CHECK(back.dockRailOpenLive);
 		CHECK(back.twitchNoteDismissed == QStringLiteral("1440p60/1080p60"));
 		CHECK(!back.reopenObsAfterUpdate);
 		CHECK(back.scenesCollection == QStringLiteral("BluFox Live 2"));
@@ -141,6 +145,8 @@ int main()
 		CHECK_EQ(out.betaUpdates, -1);        // missing: not chosen, follows the running version
 		CHECK(out.mainWithGoLive);            // missing: Go live starts OBS's own stream
 		CHECK(!out.dockDetailsOpen);
+		CHECK(out.dockRailOpen);      // missing: the sidebar shows its words before the stream
+		CHECK(!out.dockRailOpenLive); // and folds away while live
 		CHECK(out.reopenObsAfterUpdate);
 		CHECK(out.scenesCollection.isEmpty()); // missing: no scenes built yet
 		CHECK_EQ(out.scenesLayoutVersion, 0);

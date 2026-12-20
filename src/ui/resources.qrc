@@ -5,6 +5,7 @@
     <file>icons/fox.png</file>
     <file>icons/kick.svg</file>
     <file>icons/line-cam.svg</file>
+    <file>icons/line-chat.svg</file>
     <file>icons/line-check.svg</file>
     <file>icons/line-chevd.svg</file>
     <file>icons/line-chevl.svg</file>
@@ -15,24 +16,31 @@
     <file>icons/line-download.svg</file>
     <file>icons/line-edit.svg</file>
     <file>icons/line-ext.svg</file>
+    <file>icons/line-film.svg</file>
     <file>icons/line-game.svg</file>
     <file>icons/line-gear.svg</file>
     <file>icons/line-globe.svg</file>
     <file>icons/line-help.svg</file>
+    <file>icons/line-home.svg</file>
     <file>icons/line-info.svg</file>
     <file>icons/line-layers.svg</file>
     <file>icons/line-lock.svg</file>
     <file>icons/line-marker.svg</file>
     <file>icons/line-mic.svg</file>
     <file>icons/line-paste.svg</file>
+    <file>icons/line-play.svg</file>
     <file>icons/line-plus.svg</file>
+    <file>icons/line-radio.svg</file>
     <file>icons/line-refresh.svg</file>
+    <file>icons/line-send.svg</file>
+    <file>icons/line-sidebar.svg</file>
     <file>icons/line-spin.svg</file>
     <file>icons/line-title.svg</file>
     <file>icons/line-trash.svg</file>
     <file>icons/line-warn.svg</file>
     <file>icons/line-wifi.svg</file>
     <file>icons/line-x.svg</file>
+    <file>icons/line-zap.svg</file>
     <file>icons/twitch.svg</file>
     <file>icons/youtube.svg</file>
   </qresource>
