@@ -8,6 +8,7 @@
 #include <util/platform.h>
 
 #include <cstring>
+#include <functional>
 
 namespace blufox {
 

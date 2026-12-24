@@ -63,13 +63,25 @@ Every call sends `Authorization: Bearer bflo_…`. A `401` on any call means the
 | `POST marker` | `marker` | `{}` | `200 {"ok":true,…}` | "Marker" in the dock |
 | `GET chat?after=<cursor>` | `chat:read` | nothing | see below | while the dock's chat is open and the dock is visible |
 | `GET layout` | `overlays:read` | nothing | see below | "Build my scenes", then about once a minute while its scenes exist |
+| `GET alerts/queue` | `alerts:read` | nothing | see "Alert queue" below | every 2 s while the dock shows the queue (Activity, the live screen), every 15 s behind other tabs while live |
+| `POST alerts/skip` | `alerts:control` | `{"qid":"…"}` or `{}` | the queue | "Skip" in Activity |
+| `PUT alerts/pause` | `alerts:control` | `{"paused":true\|false}` | `{"paused":…}` | "Pause queue", the Pause alerts action |
+| `POST alerts/replay` | `alerts:control` | `{"qid":"…"}` | the queue | "Replay alert" on an event, the Replay alert action |
+| `POST alerts/test` | `alerts:control` | `{"kind":"follow"}` | the queue | "Test", the Test alert action and check |
+| `POST alerts/brb` | `alerts:control` | `{"on":true\|false}` | `{"brb","paused","sceneId","countdownEndsAt"}` | the BRB action (the plugin also switches OBS to the BRB scene) |
+| `POST ads/commercial` | `controls` | `{"length":30…180}` | `{"ok","length","retryAfter"}` | the Run ad action |
+| `POST shoutout` | `controls` | `{"qid":"…"}` (the alert's user) | `{"ok":true}` | "Shout-out" on an event or the raid card |
+| `POST chat/thank` | `chat:send` | `{"qid":"…"}` | `{"ok","messageId","text"}` | "Thank in chat" on an event or the raid card |
 | `POST speedtest/start` | – | no body | `200 {"testId","maxSeconds","maxBytes","chunkBytes","ceilingKbps"}` | the setup's internet check, when you start it |
 | `POST speedtest/<testId>/chunk?step=<n>` | – | random test data (`application/octet-stream`) | `200 {"bytes","ms"}` | during that check only |
 | `POST speedtest/<testId>/finish` | – | no body | `200 {"steps":[{"step","kbps",…}],"totalBytes"}` | at its end |
 | `POST token/revoke` | – | `{}` with the token as Bearer | always `200` | "Disconnect" in Settings |
 
 `GET channel` fields the dock uses: `channel.displayName` (or `channel.login`), `live`, `startedAt`, `title`,
-`viewers`, `chatPerMinute`, `nextAdAt`, `momentsToday`, `lastRaid.{at,viewers,from}`, `can.{title,clip,marker}`.
+`viewers`, `chatPerMinute`, `nextAdAt`, `momentsToday`, `lastRaid.{at,viewers,from}`, `can.{title,clip,marker}`, and,
+when BluFox sends them, `category.{id,name,boxArtUrl}` and `tags[]`. The box art (Twitch's `box_art_url` template) is
+loaded like the profile picture: only from `https://static-cdn.jtvnw.net/…`, without the token, PNG or JPEG, at most
+512 KiB. It is kept in memory and as a PNG under the plugin's settings folder (`boxart/`, named by a hash of its link).
 `null` means unknown and is shown as "—", never as 0. `lastRaid.from` is `null` for now, so the dock shows
 "Raid (38 viewers)". Buttons whose `can.*` is `false` are hidden or disabled.
 
@@ -78,6 +90,22 @@ image allowlist that contains only that host: a plain GET with `Accept: image/pn
 `Authorization` header (the HTTP client refuses to send the token to any host but `*.blufox-studio.com`). At most
 512 KiB; the `Content-Type` must be `image/png` or `image/jpeg` and match the file's first bytes; at most
 1024×1024 pixels. When it is `null` or anything fails, the dock shows the first letter of `displayName`.
+
+### Alert queue (`alerts/*`) and dock actions
+
+The contract is BluFox's (`packages/shared/src/live-alert-queue.ts`). The plugin reads `rev`, `serverNow`, `paused`,
+`brb`, `obsOpen`, `now`, `next[]`, `waiting` and `played[]`; of each entry `qid`, `eventId`, `kind`, `platform`,
+`user.{login,name}`, `label`, `detail.{tier,months,viewers,bits,amount,amountText,reward,game}`, `message`,
+`durationMs`, `enqueuedAt`, `startedAt`, `endedAt`, `etaMs`, `test`, `replay`. Strings are length-capped, at most 60
+entries per list are kept, and nothing of it is written to disk or the log. The progress of what is playing is
+corrected for the clock difference with `serverNow`. `403 {"error":"insufficient_scope"}` (a connection made before
+the queue existed) shows "Connect BluFox again" and stops polling; other `403`s hide the queue; network errors, `404`,
+`429` and `5xx` are retried, slower each time. Errors of the action routes are shown in plain language as below
+(`409 no_alerts`, `409 chat_connect`, `409 missing_scope` included).
+
+Routes the dock would use but BluFox doesn't have yet (category search, title/category/tags on every platform,
+chat settings, sending and moderating chat, posting highlights, polls and the other quick actions) are not called:
+the dock hides what they would do.
 
 ### `GET chat?after=<cursor>`: the dock's chat
 

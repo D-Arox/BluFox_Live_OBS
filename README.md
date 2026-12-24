@@ -15,15 +15,19 @@ Your video goes from your PC to each platform directly; it never passes through 
   live.
 - **Per output:** resolution, bitrate, encoder, audio track, stream delay, and the canvas to stream (for example a
   vertical canvas from another plugin, on OBS 31.1 and newer). These sit behind *Advanced*; the defaults just work.
-- **A dock made for a glance.** A sidebar (Home, Scenes, Chat, Settings) with its words before the stream; it folds
-  into a slim row of icons when you go live, and you can open or fold it any time (the dock remembers). Before the
-  stream, *Ready when you are* lists what is left (changes from the website, the internet test, connecting BluFox),
-  your platforms as switches and one *Go live* button that always stays in view. While live, a red band with the live
-  time, each platform with its health and switch, *Clip* and *Marker*, your scenes as buttons, the last raid and *End
-  stream*. Upload, dropped frames, chat speed, the next ad and moments sit under *Details*; settings, the internet
-  test, setup and help in the header's "…" menu. Anything that can't be used right now is hidden, not greyed out.
-  Widen the dock past 760 px and the chat moves into a second column; *Docks → BluFox Live Chat* gives the chat a
-  dock of its own.
+- **A dock that is a cockpit.** A header you can read from across the room (LIVE, time live, viewers) and four tabs:
+  *Live*, *Scenes*, *Chat* and *Activity*. Before the stream, *Live* is a checklist (scenes, mic and camera, BluFox,
+  the internet test, hotkeys), your platforms as switches, the scene to start on and one *Go live* button. While live
+  it fits on one screen: the stream info line, your scenes as real pictures (the one on air has a coral ring, keys 1
+  to 9 switch), up to six quick actions you choose yourself, a health strip (what each platform really sends, dropped
+  frames, CPU), the latest event, *Open chat* and *End stream*. Afterwards it shows the peak viewers and the moments
+  of the stream. *Scenes* has Studio Mode with preview and on air side by side, *Switch* with the transition and its
+  length, and a switch for every item of the scene on air. *Activity* shows BluFox's alert queue: what plays, what
+  waits, skip, pause, test, and every event with replay, shout-out and thank in chat. Stream health, recording and
+  the replay buffer, hotkeys and the quick action editor open from the header's "…" menu. The dock rearranges itself
+  for its width (a slim strip of icons, the standard column, two columns from 600 px), floats as a mini bar over your
+  game, and opens the chat in its own window; *Docks → BluFox Live Chat* gives the chat a dock of its own. Anything
+  that can't be used right now is hidden, not greyed out.
 - **Dropped frames in plain language.** Per platform: is it the network, the encoder or OBS's rendering, and what to
   do about it.
 - **Twitch rules.** Warns when another platform would look better than Twitch.
