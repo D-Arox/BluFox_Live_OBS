@@ -92,6 +92,7 @@ target_sources(
     src/scenes/layout.cpp
     src/scenes/obs_control.cpp
     src/scenes/obs_scenes.cpp
+    src/scenes/scene_snapshots.cpp
     src/scenes/scene_sync.cpp
     src/ui/theme.cpp
     src/ui/controls.cpp

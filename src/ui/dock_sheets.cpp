@@ -721,8 +721,12 @@ QWidget *BluFoxDock::buildHealthSheet()
 	detail(T("Dock.Details.Chat"), &chatValue_);
 	detail(T("Dock.Details.NextAd"), &adValue_);
 	detail(T("Dock.Details.Raid"), &raidValue_);
+	detailsCard->setObjectName(QStringLiteral("card"));
+	detailsCard->setProperty("details", true);
 	body->addWidget(detailsCard);
-	body->addWidget(new SectionHead(T("Health.Audio"), page));
+	auto *audioHead = new SectionHead(T("Health.Audio"), page);
+	audioHead->setObjectName(QStringLiteral("audioHead"));
+	body->addWidget(audioHead);
 	mixerCard_ = makeCard(page, &mixerLayout_, 14, 6);
 	body->addWidget(mixerCard_);
 	return page;
@@ -865,6 +869,11 @@ void BluFoxDock::refreshHealthSheet(const QVector<OutputStatus> &statuses)
 		}
 	}
 	mixerCard_->setVisible(!audio.isEmpty());
+	if (auto *head = healthSheet_->findChild<SectionHead *>(QStringLiteral("audioHead")))
+		head->setVisible(!audio.isEmpty());
+	QWidget *details = chatValue_->parentWidget()->parentWidget();
+	details->setVisible(!chatValue_->parentWidget()->isHidden() || !adValue_->parentWidget()->isHidden() ||
+			    !raidValue_->parentWidget()->isHidden());
 }
 
 // --- recording and replays -----------------------------------------------------------

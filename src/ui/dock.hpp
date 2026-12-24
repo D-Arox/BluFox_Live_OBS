@@ -144,6 +144,7 @@ private:
 	void refreshTransitions();
 	void refreshOverlays();
 	void takeSnapshots();
+	void snapshotReady(const QString &scene, const QImage &image);
 	void sceneClicked(const QString &name, bool fromScenesTab);
 
 	// --- Activity tab and the moment card (dock_activity.cpp)
@@ -200,6 +201,7 @@ private:
 	std::map<QString, BitrateMeter> meters_;
 	std::map<QString, int> sentKbps_;
 	double cpu_ = -1.0;
+	std::map<QString, QImage> snapshots_; // the latest picture of each scene
 
 	// header and tabs
 	QStackedWidget *root_;

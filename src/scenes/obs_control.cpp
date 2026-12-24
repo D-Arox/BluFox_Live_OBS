@@ -283,50 +283,6 @@ bool setChatOverlaysVisible(bool visible, bool *wasVisible)
 	return found;
 }
 
-QImage sceneImage(const QString &scene, int width, int height)
-{
-	OBSSourceAutoRelease s = obs_get_source_by_name(scene.toUtf8().constData());
-	if (!s || width <= 0 || height <= 0)
-		return QImage();
-	const uint32_t sw = obs_source_get_width(s);
-	const uint32_t sh = obs_source_get_height(s);
-	if (sw == 0 || sh == 0)
-		return QImage();
-	const auto w = static_cast<uint32_t>(width);
-	const auto h = static_cast<uint32_t>(height);
-	QImage out;
-	obs_enter_graphics();
-	gs_texrender_t *tr = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
-	gs_stagesurf_t *stage = gs_stagesurface_create(w, h, GS_RGBA);
-	if (tr && stage && gs_texrender_begin(tr, w, h)) {
-		vec4 clear;
-		vec4_zero(&clear);
-		gs_clear(GS_CLEAR_COLOR, &clear, 0.0f, 0);
-		gs_ortho(0.0f, float(sw), 0.0f, float(sh), -100.0f, 100.0f);
-		gs_blend_state_push();
-		gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
-		obs_source_video_render(s);
-		gs_blend_state_pop();
-		gs_texrender_end(tr);
-		gs_stage_texture(stage, gs_texrender_get_texture(tr));
-		uint8_t *data = nullptr;
-		uint32_t linesize = 0;
-		if (gs_stagesurface_map(stage, &data, &linesize)) {
-			out = QImage(data, width, height, int(linesize), QImage::Format_RGBA8888).copy();
-			gs_stagesurface_unmap(stage);
-		}
-	}
-	if (stage)
-		gs_stagesurface_destroy(stage);
-	if (tr)
-		gs_texrender_destroy(tr);
-	obs_leave_graphics();
-	// The scene's own alpha would make empty parts see-through: show them black.
-	if (!out.isNull())
-		out = out.convertToFormat(QImage::Format_RGB32);
-	return out;
-}
-
 bool recording()
 {
 	return obs_frontend_recording_active();

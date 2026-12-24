@@ -119,6 +119,8 @@ QWidget *BluFoxDock::buildLivePage()
 	wideChat_->setObjectName(QStringLiteral("wideChat"));
 	wideChat_->setMinimumHeight(140);
 	connect(wideChat_, &ChatPanel::connectRequested, this, &BluFoxDock::signIn);
+	// Room left over goes to the chat, or below everything when there is none.
+	rightLayout_->addStretch(0);
 	home->addWidget(scroll_, 1);
 
 	// The pinned bar: Go live before, Open chat and End stream while live,
@@ -672,6 +674,8 @@ void BluFoxDock::refreshLiveScenes()
 	}
 	for (int i = 0; i < names.size(); ++i) {
 		SceneTile *t = liveTiles_[size_t(i)];
+		if (t->scene() != names[i])
+			t->setImage(snapshots_.count(names[i]) ? snapshots_[names[i]] : QImage());
 		t->setScene(names[i], i + 1);
 		t->setState(names[i] == programScene_, !previewScene_.isEmpty() && names[i] == previewScene_);
 	}
@@ -896,8 +900,10 @@ void BluFoxDock::placeWideParts()
 		if (rightLayout_->indexOf(eventBox_) < 0) {
 			rightLayout_->insertWidget(1, eventBox_);
 			rightLayout_->insertWidget(2, health_);
-			rightLayout_->addWidget(wideChatHead_);
-			rightLayout_->addWidget(wideChat_, 1);
+			if (rightLayout_->indexOf(wideChat_) < 0) {
+				rightLayout_->insertWidget(3, wideChatHead_);
+				rightLayout_->insertWidget(4, wideChat_, 1);
+			}
 		}
 	} else if (duringLayout_->indexOf(eventBox_) < 0) {
 		duringLayout_->addWidget(health_);

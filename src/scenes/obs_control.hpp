@@ -57,10 +57,6 @@ void setItemVisible(const QString &scene, int64_t id, bool visible);
 // false when there are none.
 bool setChatOverlaysVisible(bool visible, bool *wasVisible = nullptr);
 
-// A picture of a scene (or any source) at 'width' x 'height' pixels, drawn
-// by OBS's renderer. Null when the scene is gone or has no size.
-QImage sceneImage(const QString &scene, int width, int height);
-
 // Recording and the replay buffer.
 bool recording();
 bool recordingPaused();

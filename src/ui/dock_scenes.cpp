@@ -12,6 +12,7 @@
 #include "../multistream/output_manager.hpp"
 #include "../net/blufox_api.hpp"
 #include "../scenes/obs_control.hpp"
+#include "../scenes/scene_snapshots.hpp"
 #include "../scenes/scene_sync.hpp"
 
 #include <obs-frontend-api.h>
@@ -239,6 +240,10 @@ void BluFoxDock::refreshScenesTab()
 	}
 	directTrans_->setVisible(!studio);
 	if (studio) {
+		if (previewTile_->scene() != previewScene_)
+			previewTile_->setImage(snapshots_.count(previewScene_) ? snapshots_[previewScene_] : QImage());
+		if (programTile_->scene() != programScene_)
+			programTile_->setImage(snapshots_.count(programScene_) ? snapshots_[programScene_] : QImage());
 		previewTile_->setScene(previewScene_, 0);
 		previewTile_->setState(false, true);
 		programTile_->setScene(programScene_, 0);
@@ -267,6 +272,8 @@ void BluFoxDock::refreshScenesTab()
 		allScenesGrid_->setColumnStretch(c, 1);
 	for (int i = 0; i < sceneNames_.size(); ++i) {
 		SceneTile *t = allTiles_[size_t(i)];
+		if (t->scene() != sceneNames_[i])
+			t->setImage(snapshots_.count(sceneNames_[i]) ? snapshots_[sceneNames_[i]] : QImage());
 		t->setScene(sceneNames_[i], i + 1);
 		t->setState(sceneNames_[i] == programScene_, studio && sceneNames_[i] == previewScene_);
 	}
@@ -431,7 +438,8 @@ void BluFoxDock::refreshStudioSync()
 
 void BluFoxDock::takeSnapshots()
 {
-	// Real pictures of the scenes, only for tiles on screen.
+	// Real pictures of the scenes, asked for only while their tiles are on
+	// screen. OBS draws them between its own frames (scene_snapshots).
 	if (!dockVisible_ || !OutputManager::instance().frontendReady() || size_ == Size::Slim)
 		return;
 	std::vector<SceneTile *> tiles;
@@ -444,17 +452,28 @@ void BluFoxDock::takeSnapshots()
 			tiles.push_back(programTile_);
 		}
 	}
-	std::map<QString, QImage> done;
+	std::map<QString, int> wanted;
 	for (SceneTile *t : tiles) {
 		if (!t->isVisible() || t->scene().isEmpty())
 			continue;
 		const int w = qMin(kSnapshotWidth, qRound(t->width() * devicePixelRatioF()));
-		auto it = done.find(t->scene());
-		if (it == done.end() || it->second.width() < w)
-			it = done.insert_or_assign(t->scene(), obsctl::sceneImage(t->scene(), w, qMax(1, w * 9 / 16)))
-				     .first;
-		t->setImage(it->second);
+		int &best = wanted[t->scene()];
+		best = qMax(best, w);
 	}
+	for (const auto &entry : wanted)
+		SceneSnapshots::instance().request(entry.first, entry.second);
+}
+
+void BluFoxDock::snapshotReady(const QString &scene, const QImage &image)
+{
+	snapshots_[scene] = image;
+	for (std::vector<SceneTile *> *list : {&liveTiles_, &allTiles_})
+		for (SceneTile *t : *list)
+			if (t->scene() == scene)
+				t->setImage(image);
+	for (SceneTile *t : {previewTile_, programTile_})
+		if (t->scene() == scene)
+			t->setImage(image);
 }
 
 } // namespace blufox

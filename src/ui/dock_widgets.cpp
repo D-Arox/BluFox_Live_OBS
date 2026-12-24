@@ -504,6 +504,11 @@ void ActionTile::paintEvent(QPaintEvent *)
 	}
 	const qreal dpr = devicePixelRatioF();
 	const QColor text = isEnabled() ? (active_ ? c_.emberText : c_.text) : c_.text3;
+	if (name_.isEmpty()) {
+		// Icon only (the slim strip).
+		p.drawPixmap(QPointF(box.center().x() - 8.5, box.center().y() - 8.5), lineIcon(icon_, text, 17, dpr));
+		return;
+	}
 	const bool hasSub = !note_.isEmpty() || (!hotkey_.isEmpty() && !editing_);
 	const QFont nameFont = sized(font(), 12, 600);
 	const QFontMetrics nfm(nameFont);

@@ -30,6 +30,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "net/ingest_probe.hpp"
 #include "net/update_check.hpp"
 #include "net/updater.hpp"
+#include "scenes/scene_snapshots.hpp"
 #include "scenes/scene_sync.hpp"
 #include "secrets/secret_worker.hpp"
 #include "ui/dock.hpp"
@@ -81,6 +82,7 @@ void shutdownPlugin()
 	SpeedTest::instance().cancel();
 	QuickRunner::instance().shutdown();
 	LiveService::instance().shutdown();
+	SceneSnapshots::instance().stop();
 	SceneSync::instance().setPolling(false);
 	OutputManager::instance().setFrontendReady(false);
 	OutputManager::instance().releaseAll();
@@ -103,6 +105,8 @@ void onFrontendEvent(enum obs_frontend_event event, void *)
 		SceneSync::instance().setPolling(true);
 		// The quick actions as OBS hotkeys (bound in OBS -> Settings -> Hotkeys).
 		QuickRunner::instance().registerHotkeys();
+		// Pictures of the scenes for the dock's tiles, drawn between OBS's frames.
+		SceneSnapshots::instance().start();
 		if (!Config::instance().wizardDone) {
 			// First run: show the dock (OBS adds new docks hidden) and the wizard.
 			for (QWidget *w = g_dock; w; w = w->parentWidget()) {

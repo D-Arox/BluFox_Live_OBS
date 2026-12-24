@@ -17,6 +17,7 @@
 #include "../net/update_check.hpp"
 #include "../net/updater.hpp"
 #include "../scenes/obs_control.hpp"
+#include "../scenes/scene_snapshots.hpp"
 #include "../scenes/scene_sync.hpp"
 
 #include <obs-frontend-api.h>
@@ -67,6 +68,15 @@ public:
 	}
 };
 
+// The dock's root: never holds OBS's dock wider than the slim strip, so it can
+// be dragged down to an icon strip; the standard page is laid out again
+// (or swapped for the strip) as it gets narrower.
+class RootStack : public CurrentStack {
+public:
+	using CurrentStack::CurrentStack;
+	QSize minimumSizeHint() const override { return QSize(68, CurrentStack::minimumSizeHint().height()); }
+};
+
 } // namespace
 
 BluFoxDock::BluFoxDock(QWidget *parent) : QWidget(parent)
@@ -79,11 +89,14 @@ BluFoxDock::BluFoxDock(QWidget *parent) : QWidget(parent)
 	outer->setContentsMargins(0, 0, 0, 0);
 	outer->setSpacing(0);
 
-	root_ = new CurrentStack(this);
+	root_ = new RootStack(this);
+	// The stacks answer for their size themselves (see CurrentStack): their
+	// layouts must not pin them to the largest page's minimum.
+	root_->layout()->setSizeConstraint(QLayout::SetNoConstraint);
+	outer->setSizeConstraint(QLayout::SetNoConstraint);
 	outer->addWidget(root_);
 
 	standard_ = new QWidget(root_);
-	standard_->setMinimumWidth(kSlimBelow);
 	auto *col = new QVBoxLayout(standard_);
 	col->setContentsMargins(0, 0, 0, 0);
 	col->setSpacing(0);
@@ -96,6 +109,7 @@ BluFoxDock::BluFoxDock(QWidget *parent) : QWidget(parent)
 	tabs_->setCurrent(QStringLiteral("live"));
 	col->addWidget(tabs_);
 	pages_ = new CurrentStack(standard_);
+	pages_->layout()->setSizeConstraint(QLayout::SetNoConstraint);
 	livePage_ = buildLivePage();
 	scenesPage_ = buildScenesPage();
 	chat_ = new ChatPanel(ChatPanel::Mode::Tab, pages_);
@@ -208,6 +222,7 @@ BluFoxDock::BluFoxDock(QWidget *parent) : QWidget(parent)
 	// Pictures of the scenes, while they are on screen.
 	snapshotTimer_.setInterval(2000);
 	connect(&snapshotTimer_, &QTimer::timeout, this, &BluFoxDock::takeSnapshots);
+	connect(&SceneSnapshots::instance(), &SceneSnapshots::ready, this, &BluFoxDock::snapshotReady);
 
 	// What each output really sends, and the CPU, once a second.
 	statsTimer_.setInterval(1000);
@@ -583,6 +598,11 @@ void BluFoxDock::applyTheme()
 	slimFox_->setPixmap(foxMark(22, dpr));
 	setIconButtonIcon(slimExpand_, QStringLiteral("sidebar"), c.text3, 16);
 	viewersIcon_->setPixmap(lineIcon(QStringLiteral("eye"), c.text3, 14, dpr));
+	// Every icon button gets its icon in the theme's colour; buttons with a
+	// colour of their own set it again when they refresh.
+	for (QToolButton *b : findChildren<QToolButton *>(QStringLiteral("iconButton")))
+		if (!b->property("iconName").toString().isEmpty())
+			setIconButtonIcon(b, b->property("iconName").toString(), c.text2);
 	tabs_->applyTheme(c);
 	chat_->applyTheme(c);
 	wideChat_->applyTheme(c);
