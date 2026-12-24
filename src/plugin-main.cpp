@@ -26,6 +26,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "multistream/speed_test.hpp"
 #include "net/blufox_api.hpp"
 #include "net/http_client.hpp"
+#include "net/live_service.hpp"
 #include "net/ingest_probe.hpp"
 #include "net/update_check.hpp"
 #include "net/updater.hpp"
@@ -33,6 +34,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "secrets/secret_worker.hpp"
 #include "ui/dock.hpp"
 #include "ui/i18n.hpp"
+#include "ui/quick_runner.hpp"
 #include "ui/settings_dialog.hpp"
 #include "ui/wizard.hpp"
 
@@ -77,6 +79,8 @@ void shutdownPlugin()
 		return;
 	g_shutDown = true;
 	SpeedTest::instance().cancel();
+	QuickRunner::instance().shutdown();
+	LiveService::instance().shutdown();
 	SceneSync::instance().setPolling(false);
 	OutputManager::instance().setFrontendReady(false);
 	OutputManager::instance().releaseAll();
@@ -97,6 +101,8 @@ void onFrontendEvent(enum obs_frontend_event event, void *)
 		BluFoxApi::instance().loadStoredToken();
 		BluFoxApi::instance().setPolling(true);
 		SceneSync::instance().setPolling(true);
+		// The quick actions as OBS hotkeys (bound in OBS -> Settings -> Hotkeys).
+		QuickRunner::instance().registerHotkeys();
 		if (!Config::instance().wizardDone) {
 			// First run: show the dock (OBS adds new docks hidden) and the wizard.
 			for (QWidget *w = g_dock; w; w = w->parentWidget()) {
@@ -144,9 +150,23 @@ void onFrontendEvent(enum obs_frontend_event event, void *)
 		break;
 	case OBS_FRONTEND_EVENT_SCENE_CHANGED:
 	case OBS_FRONTEND_EVENT_SCENE_LIST_CHANGED:
-		// The live view's scene buttons and the Scenes page follow OBS.
+	case OBS_FRONTEND_EVENT_PREVIEW_SCENE_CHANGED:
+		// The live view's scene tiles and the Scenes tab follow OBS.
 		if (g_dock)
 			g_dock->scenesChanged();
+		break;
+	case OBS_FRONTEND_EVENT_STUDIO_MODE_ENABLED:
+	case OBS_FRONTEND_EVENT_STUDIO_MODE_DISABLED:
+	case OBS_FRONTEND_EVENT_TRANSITION_CHANGED:
+	case OBS_FRONTEND_EVENT_TRANSITION_LIST_CHANGED:
+	case OBS_FRONTEND_EVENT_TRANSITION_DURATION_CHANGED:
+	case OBS_FRONTEND_EVENT_RECORDING_STARTED:
+	case OBS_FRONTEND_EVENT_RECORDING_STOPPED:
+	case OBS_FRONTEND_EVENT_REPLAY_BUFFER_STARTED:
+	case OBS_FRONTEND_EVENT_REPLAY_BUFFER_STOPPED:
+	case OBS_FRONTEND_EVENT_REPLAY_BUFFER_SAVED:
+		if (g_dock)
+			g_dock->obsEvent(event);
 		break;
 	case OBS_FRONTEND_EVENT_THEME_CHANGED:
 		if (g_dock)

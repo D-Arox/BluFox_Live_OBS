@@ -38,6 +38,13 @@ struct ChannelSummary {
 	QDateTime nextAdAt;    // invalid: no ad scheduled or not visible
 	int momentsToday = -1; // -1: not available yet (never shown as 0)
 	std::optional<RaidInfo> lastRaid;
+	// The stream's category with Twitch's box art link ("…{width}x{height}…",
+	// only kept when it is on the image allowlist), and its tags. Empty until
+	// BluFox sends them.
+	QString categoryId;
+	QString categoryName;
+	QString boxArtUrl;
+	QStringList tags;
 	bool canTitle = false;
 	bool canClip = false;
 	bool canMarker = false;
@@ -77,6 +84,20 @@ public:
 	void reportEnd();
 	void createClip();
 	void addMarker();
+
+	// Any other route of the OBS API (docs/API.md), for the dock's alert queue
+	// and actions. method: "GET", "POST", "PUT". A 401 signs out as everywhere
+	// else ('done' then gets 401). 'context' guards the callback.
+	void call(const char *method, const QString &path, const QByteArray &json, QObject *context,
+		  std::function<void(int status, const QByteArray &body)> done);
+	// A picture from the image allowlist (Twitch's CDN only): PNG or JPEG, at
+	// most 512 KiB and 1024 px a side, checked like the profile picture. A
+	// null image when anything fails.
+	void loadImage(const QString &url, QObject *context, std::function<void(const QImage &)> done);
+	// A plain-language locale key for a failed action (409 not_live, 403, 429, …).
+	static QString errorKeyFor(int status, const QByteArray &body);
+	// The answer was 403 insufficient_scope: the connection is older than the route.
+	static bool needsReconnect(int status, const QByteArray &body);
 
 	// Polls GET chat while 'active' (the dock's chat is open) and signed in.
 	void setChatActive(bool active);
@@ -121,6 +142,8 @@ signals:
 	// action: "title", "clip", "marker", "signin"; textKey is a locale key
 	void actionFinished(const QString &action, bool ok, const QString &textKey);
 	void tokenRejected();
+	// A stream marker was set, 'positionSeconds' into the stream (-1: unknown).
+	void markerAdded(int positionSeconds);
 	void chatUpdated();
 	void avatarUpdated();
 
@@ -131,7 +154,6 @@ private:
 		  bool auth = true);
 	void get(const char *path, std::function<void(int, const QByteArray &)> done);
 	bool handleAuthFailure(int status);
-	static QString errorKeyFor(int status, const QByteArray &body);
 	void pollDeviceToken();
 	void setToken(std::string token);
 	void pollChat();

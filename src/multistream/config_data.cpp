@@ -105,6 +105,13 @@ QByteArray serializeConfig(const ConfigData &data)
 	root["scenes_layout_version"] = data.scenesLayoutVersion;
 	root["scenes_layout_dismissed"] = data.scenesLayoutDismissed;
 	root["scenes_overlays_seen"] = data.scenesOverlaysSeen;
+	root["quick_actions"] = data.quickActions;
+	root["start_scene"] = data.startScene;
+	root["last_stream_ended_at"] = static_cast<double>(data.lastStreamEndedAt);
+	root["last_stream_seconds"] = static_cast<double>(data.lastStreamSeconds);
+	root["last_peak_viewers"] = data.lastPeakViewers;
+	root["replay_also_clip"] = data.replayAlsoClip;
+	root["mini_bar_on_top"] = data.miniBarOnTop;
 
 	QJsonArray list;
 	for (const Destination &d : data.destinations) {
@@ -161,6 +168,19 @@ bool parseConfig(const QByteArray &json, ConfigData &out)
 	data.scenesLayoutVersion = clampInt(root["scenes_layout_version"], 0, 0, 2147483647);
 	data.scenesLayoutDismissed = clampInt(root["scenes_layout_dismissed"], 0, 0, 2147483647);
 	data.scenesOverlaysSeen = root["scenes_overlays_seen"].toString().left(40);
+	data.quickActions = root["quick_actions"].toString().left(2000);
+	data.startScene = root["start_scene"].toString().left(200);
+	data.lastStreamEndedAt = root["last_stream_ended_at"].isDouble()
+					 ? qMax<qint64>(0, static_cast<qint64>(root["last_stream_ended_at"].toDouble()))
+					 : 0;
+	data.lastStreamSeconds = root["last_stream_seconds"].isDouble()
+					 ? qBound<qint64>(0,
+							  static_cast<qint64>(root["last_stream_seconds"].toDouble()),
+							  qint64(7) * 24 * 3600)
+					 : 0;
+	data.lastPeakViewers = clampInt(root["last_peak_viewers"], -1, -1, 100000000);
+	data.replayAlsoClip = boolOr(root["replay_also_clip"], false);
+	data.miniBarOnTop = boolOr(root["mini_bar_on_top"], true);
 
 	const QJsonArray list = root["destinations"].toArray();
 	for (qsizetype i = 0; i < list.size(); ++i) {

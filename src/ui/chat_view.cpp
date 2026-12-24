@@ -232,6 +232,15 @@ void ChatPanel::countUnread()
 	}
 }
 
+void ChatPanel::setFilter(Filter f)
+{
+	if (filter_ == f)
+		return;
+	filter_ = f;
+	lastRendered_.clear();
+	refresh();
+}
+
 void ChatPanel::refresh()
 {
 	if (!colors_.ember.isValid())
@@ -292,6 +301,9 @@ void ChatPanel::refresh()
 	html.reserve(static_cast<qsizetype>(lines.size()) * 220);
 	html += QStringLiteral("<div style=\"font-size:14px;\">");
 	for (const ChatLine &l : lines) {
+		if ((filter_ == Filter::Twitch && l.platform != ChatPlatform::Twitch) ||
+		    (filter_ == Filter::YouTube && l.platform != ChatPlatform::YouTube))
+			continue;
 		if (l.deleted) {
 			html += QStringLiteral(
 					"<p style=\"margin:7px 14px 7px 41px; color:%1; font-style:italic;\">%2</p>")

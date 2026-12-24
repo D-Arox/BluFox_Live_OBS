@@ -46,6 +46,9 @@ public:
 	// Lines that arrived while this panel was hidden.
 	int unread() const { return unread_; }
 	void markRead();
+	// Only one platform's lines (the chat window's All / Twitch / YouTube).
+	enum class Filter { All, Twitch, YouTube };
+	void setFilter(Filter f);
 
 signals:
 	void unreadChanged(int count);
@@ -76,6 +79,7 @@ private:
 	QWidget *listHost_;
 	ChatBrowser *view_;
 	QPushButton *pill_;
+	Filter filter_ = Filter::All;
 	int unread_ = 0;
 	int newBelow_ = 0;
 	std::string lastSeen_; // platform + id of the newest line seen

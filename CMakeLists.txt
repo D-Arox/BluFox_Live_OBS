@@ -57,13 +57,16 @@ target_sources(
   ${CMAKE_PROJECT_NAME}
   PRIVATE
     src/plugin-main.cpp
+    src/core/activity.cpp
     src/core/avatar.cpp
     src/core/chat_feed.cpp
     src/core/contrast.cpp
     src/core/diagnose.cpp
+    src/core/health.cpp
     src/core/platforms.cpp
     src/core/presets.cpp
     src/core/quality.cpp
+    src/core/quick_actions.cpp
     src/core/scene_ownership.cpp
     src/core/scene_plan.cpp
     src/core/sha256.cpp
@@ -76,6 +79,7 @@ target_sources(
     src/secrets/secret_worker.cpp
     src/net/http_client.cpp
     src/net/blufox_api.cpp
+    src/net/live_service.cpp
     src/net/update_check.cpp
     src/net/updater.cpp
     src/net/ingest_probe.cpp
@@ -86,6 +90,7 @@ target_sources(
     src/multistream/output_manager.cpp
     src/multistream/speed_test.cpp
     src/scenes/layout.cpp
+    src/scenes/obs_control.cpp
     src/scenes/obs_scenes.cpp
     src/scenes/scene_sync.cpp
     src/ui/theme.cpp
@@ -96,7 +101,14 @@ target_sources(
     src/ui/scene_builder.cpp
     src/ui/scene_thumb.cpp
     src/ui/dock.cpp
+    src/ui/dock_activity.cpp
+    src/ui/dock_live.cpp
     src/ui/dock_parts.cpp
+    src/ui/dock_scenes.cpp
+    src/ui/dock_sheets.cpp
+    src/ui/dock_widgets.cpp
+    src/ui/dock_windows.cpp
+    src/ui/quick_runner.cpp
     src/ui/settings_dialog.cpp
     src/ui/wizard.cpp
     src/ui/resources.qrc

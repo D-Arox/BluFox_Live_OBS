@@ -275,6 +275,13 @@ QString fill(QString s, const ThemeColors &c, const QString &root)
 {
 	s.replace(QStringLiteral("%R"), root);
 	const QList<QPair<QString, QString>> tokens = {
+		{QStringLiteral("@liveTint"), c.dark ? QStringLiteral("rgba(255,59,74,0.12)") : rgba(c.bad, 0.10)},
+		{QStringLiteral("@liveText"), c.dark ? QStringLiteral("#ff6b75") : c.bad.name()},
+		{QStringLiteral("@raidTint"), QStringLiteral("rgba(145,70,255,0.20)")},
+		{QStringLiteral("@raidLine"), QStringLiteral("rgba(145,70,255,0.40)")},
+		{QStringLiteral("@raidText"), c.dark ? QStringLiteral("#c9a6ff") : QStringLiteral("#6a2fd6")},
+		{QStringLiteral("@previewBlue"), c.dark ? QStringLiteral("#6aa8ff") : c.info.name()},
+		{QStringLiteral("@badLine"), rgba(c.bad, 0.40)},
 		{QStringLiteral("@emberHover"), c.ember.lighter(108).name()},
 		{QStringLiteral("@emberPressed"), c.ember.darker(112).name()},
 		{QStringLiteral("@emberTint"), rgba(c.ember, 0.12)},
@@ -387,6 +394,99 @@ QString dockStyleSheet(const ThemeColors &c)
 %R QFrame#eventLine { background: @emberTint; border: 1px solid @emberLine; border-radius: 10px; }
 %R QLabel#eventText { font-size: 13px; color: @t; }
 %R QLabel#eventTime { font-size: 13px; color: @t3; }
+
+%R QLabel#statusPill { background: @raised; color: @t2; border-radius: 12px; padding: 0 9px; min-height: 24px; max-height: 24px; font-size: 12px; font-weight: 600; }
+%R QLabel#statusPill[live="true"] { background: @liveTint; color: @liveText; font-weight: 700; }
+%R QLabel#headerViewers { font-size: 12.5px; color: @t; font-weight: 600; }
+%R QToolButton#iconButton { background: transparent; border: 2px solid transparent; border-radius: 8px; }
+%R QToolButton#iconButton:hover { background: @raised; }
+%R QToolButton#iconButton:checked { background: @emberTint; }
+%R QToolButton#iconButton:disabled { background: transparent; }
+%R QToolButton#iconButton[keyFocus="true"] { border: 2px solid @focus; }
+%R QFrame#dockTabs { background: @bg; border: 0; border-bottom: 1px solid @line; }
+%R QPushButton#dockTab { background: transparent; color: @t2; border: 1px solid transparent; border-radius: 8px; min-height: 30px; max-height: 30px; padding: 0 6px; font-size: 12.5px; font-weight: 500; }
+%R QPushButton#dockTab:hover { color: @t; background: @raised; }
+%R QPushButton#dockTab:checked { background: @raised; color: @t; border: 1px solid @line; font-weight: 650; }
+%R QPushButton#dockTab[keyFocus="true"] { border: 2px solid @focus; }
+%R QLabel#tabBadge { background: @ember; color: #ffffff; border-radius: 8px; min-width: 17px; min-height: 17px; max-height: 17px; padding: 0 4px; font-size: 10.5px; font-weight: 700; }
+%R QLabel#sectionLabel { font-size: 12px; font-weight: 600; color: @t3; }
+%R QPushButton#sectionLink { background: transparent; border: 0; padding: 0 2px; color: @emberText; font-size: 12px; font-weight: 600; }
+%R QPushButton#sectionLink:hover { text-decoration: underline; }
+%R QPushButton#sectionLink[keyFocus="true"] { background: @raised; border-radius: 4px; }
+%R QLabel#pageTitle { font-size: 19px; font-weight: 700; color: @t; }
+%R QLabel#pageNote { font-size: 12.5px; color: @t3; }
+%R QFrame#card, %R QFrame#platformList, %R QFrame#checkCard, %R QFrame#detailsPanel { background: @base; border: 1px solid @line; border-radius: 12px; }
+%R QFrame#checkCard QFrame#checkRow { background: transparent; border-radius: 0; }
+%R QFrame#infoLine { background: @base; border: 1px solid @line; border-radius: 12px; }
+%R QLabel#infoTitle { font-size: 13.5px; font-weight: 600; color: @t; }
+%R QLabel#infoMeta { font-size: 12px; color: @t3; }
+%R QFrame#eventRow { background: transparent; border: 0; }
+%R QLabel#eventTitle { font-size: 13px; font-weight: 600; color: @t; }
+%R QLabel#eventDetail { font-size: 11.5px; color: @t3; }
+%R QLabel#eventWhen { font-size: 11.5px; color: @t3; }
+%R QFrame#momentRow { background: @base; border: 1px solid @line; border-radius: 10px; }
+%R QFrame#statCard { background: @base; border: 1px solid @line; border-radius: 12px; }
+%R QLabel#statValue { font-size: 22px; font-weight: 700; color: @t; }
+%R QLabel#statLabel { font-size: 12px; color: @t3; }
+%R QPushButton#pill { background: @raised; color: @t2; border: 1px solid @line; border-radius: 11px; min-height: 22px; max-height: 22px; padding: 0 8px; font-size: 12px; font-weight: 600; }
+%R QPushButton#pill:hover { color: @t; }
+%R QPushButton#pill:checked { background: @emberTint; color: @emberText; border-color: @emberLine; }
+%R QPushButton#pill[keyFocus="true"] { border: 2px solid @focus; }
+%R QPushButton#segment { background: transparent; color: @t2; border: 1px solid transparent; border-radius: 8px; min-height: 30px; max-height: 32px; padding: 0 8px; font-size: 12px; font-weight: 600; }
+%R QPushButton#segment:hover { color: @t; }
+%R QPushButton#segment:checked { background: @raised; color: @t; border: 1px solid @line; }
+%R QPushButton#segment[tinted="true"] { background: @base; border: 1px solid @line; }
+%R QPushButton#segment[tinted="true"]:checked { background: @emberTint; color: @emberText; border: 1px solid @emberLine; }
+%R QPushButton#segment[keyFocus="true"] { border: 2px solid @focus; }
+%R QFrame#momentCard { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 @raidTint, stop:1 @emberTint); border: 1px solid @raidLine; border-radius: 14px; }
+%R QLabel#momentKicker { font-size: 12px; font-weight: 700; color: @raidText; }
+%R QLabel#momentTitle { font-size: 18px; font-weight: 700; color: @t; }
+%R QLabel#momentText { font-size: 12.5px; color: @t2; }
+%R QFrame#momentCard QPushButton[kind="secondary"] { background: @raised; }
+%R QFrame#queueCard { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @emberTint, stop:1 @base); border: 1px solid @emberLine; border-radius: 12px; }
+%R QLabel#queueState { font-size: 12px; font-weight: 700; color: @t2; }
+%R QLabel#queueState[playing="true"] { color: @emberText; }
+%R QLabel#queueWaiting { font-size: 12px; color: @t3; }
+%R QLabel#queueLabel { font-size: 14px; font-weight: 650; color: @t; }
+%R QFrame#overlayRow, %R QFrame#settingsRow { background: transparent; border: 0; border-top: 1px solid @line; }
+%R QFrame#overlayRow[first="true"], %R QFrame#settingsRow[first="true"] { border-top: 0; }
+%R QLabel#overlayName, %R QLabel#settingsLabel { font-size: 13px; color: @t; }
+%R QLabel#previewLabel { font-size: 11.5px; font-weight: 700; color: @previewBlue; }
+%R QLabel#programLabel { font-size: 11.5px; font-weight: 700; color: @emberText; }
+%R QComboBox#dockCombo, %R QDoubleSpinBox#dockSpin, %R QLineEdit#dockField { background: @field; color: @t; border: 1px solid @line; border-radius: 9px; min-height: 36px; padding: 0 10px; font-size: 13px; selection-background-color: @ember; selection-color: @onEmber; }
+%R QComboBox#dockCombo:focus, %R QDoubleSpinBox#dockSpin:focus, %R QLineEdit#dockField:focus { border: 2px solid @focus; }
+%R QComboBox#dockCombo QAbstractItemView { background: @menu; color: @t; border: 1px solid @buttonBorder; selection-background-color: @raised; }
+%R QLabel#tagPill { background: @raised; color: @t2; border: 1px solid @line; border-radius: 11px; min-height: 22px; max-height: 22px; padding: 0 8px; font-size: 12px; font-weight: 600; }
+%R QPushButton#platformToggle { background: @base; color: @t3; border: 1px solid @line; border-radius: 9px; min-height: 38px; font-size: 12.5px; font-weight: 600; padding: 0 8px; }
+%R QPushButton#platformToggle:checked { color: @t; border-color: @emberLine; }
+%R QPushButton#platformToggle[keyFocus="true"] { border: 2px solid @focus; }
+%R QPushButton#categoryResult { background: transparent; border: 1px solid transparent; border-radius: 10px; text-align: left; }
+%R QPushButton#categoryResult:hover { background: @raised; }
+%R QPushButton#categoryResult:checked { background: @emberTint; border-color: @emberLine; }
+%R QLabel#keyCap { background: @raised; color: @t; border: 1px solid @line; border-radius: 5px; padding: 1px 7px; font-family: Consolas, "JetBrains Mono", "DejaVu Sans Mono", monospace; font-size: 12px; font-weight: 700; }
+%R QLabel#adviceCard { background: @warnTint; color: @t; border: 1px solid @warn; border-radius: 10px; padding: 10px 12px; font-size: 12.5px; }
+%R QLabel#recTime { font-size: 18px; font-weight: 700; color: @t; }
+%R QLabel#checkTitle { font-size: 13px; }
+%R QLabel#checkText { font-size: 11.5px; }
+%R QPushButton[kind="endQuiet"] { background: transparent; color: @bad; border: 1px solid @badLine; font-size: 13px; font-weight: 600; padding: 0 16px; }
+%R QPushButton[kind="endQuiet"]:hover { background: @badTint; }
+%R QPushButton[kind="endQuiet"][keyFocus="true"] { border: 2px solid @focus; }
+%R QWidget#slimStrip { background: @bg; }
+%R QLabel#slimTime { font-size: 10.5px; font-weight: 700; color: @liveText; }
+%R QPushButton#slimScene { background: @base; color: @t2; border: 1px solid @line; border-radius: 10px; font-size: 14px; font-weight: 700; }
+%R QPushButton#slimScene:hover { color: @t; }
+%R QPushButton#slimScene[current="true"] { background: @ember; color: #ffffff; border-color: @ember; }
+%R QPushButton#slimScene[keyFocus="true"] { border: 2px solid @focus; }
+%R QFrame#hline { background: @line; border: 0; }
+%R QFrame#vline { background: @line; border: 0; }
+%R QLabel#miniTime { font-size: 12px; font-weight: 700; color: @t2; }
+%R QLabel#miniTime[live="true"] { color: @liveText; }
+%R QLabel#miniViewers { font-size: 12.5px; font-weight: 600; color: @t; }
+%R QPushButton#miniScene { background: @base; color: @t2; border: 0; border-radius: 7px; min-height: 30px; max-height: 30px; padding: 0 10px; font-size: 12px; font-weight: 600; }
+%R QPushButton#miniScene:hover { color: @t; }
+%R QPushButton#miniScene[current="true"] { background: @ember; color: #ffffff; }
+%R QPushButton#miniScene[keyFocus="true"] { border: 2px solid @focus; }
+%R ChatPanel#wideChat { background: @base; border: 1px solid @line; border-radius: 12px; }
 )");
 	return fill(s, c, QStringLiteral("#blufoxLiveDock"));
 }

@@ -24,9 +24,9 @@
 namespace blufox {
 
 struct HttpRequest {
-	std::string method = "GET"; // "GET" or "POST"
+	std::string method = "GET"; // "GET", "POST" or "PUT"
 	std::string url;
-	std::string body;        // JSON for POST
+	std::string body;        // JSON for POST and PUT
 	std::string bearerToken; // sent as "Authorization: Bearer ..." when not empty
 	std::string accept = "application/json";
 	std::vector<std::string> allowlist;
