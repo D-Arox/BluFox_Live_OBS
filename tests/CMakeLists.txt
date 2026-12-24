@@ -11,13 +11,16 @@ set(CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../src/core")
 add_library(
   blufox_core
   STATIC
+  ${CORE_DIR}/activity.cpp
   ${CORE_DIR}/avatar.cpp
   ${CORE_DIR}/chat_feed.cpp
   ${CORE_DIR}/contrast.cpp
   ${CORE_DIR}/diagnose.cpp
+  ${CORE_DIR}/health.cpp
   ${CORE_DIR}/platforms.cpp
   ${CORE_DIR}/presets.cpp
   ${CORE_DIR}/quality.cpp
+  ${CORE_DIR}/quick_actions.cpp
   ${CORE_DIR}/scene_ownership.cpp
   ${CORE_DIR}/scene_plan.cpp
   ${CORE_DIR}/sha256.cpp
@@ -54,6 +57,9 @@ set(
   test_update
   test_scene_plan
   test_scene_ownership
+  test_quick_actions
+  test_health
+  test_activity
 )
 foreach(_test IN LISTS _tests)
   add_executable(${_test} ${_test}.cpp)
