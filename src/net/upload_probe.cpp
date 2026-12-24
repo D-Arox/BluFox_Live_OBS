@@ -57,7 +57,7 @@ size_t readChunk(char *buffer, size_t size, size_t nitems, void *userdata)
 	long long n = 0;
 	{
 		std::lock_guard<std::mutex> lock(*t->mutex);
-		n = t->pacer->take(std::min(room, t->left));
+		n = t->pacer->take((std::min)(room, t->left)); // (std::min): windows.h defines a min macro
 	}
 	if (n <= 0) {
 		if (t->left <= 0)
@@ -67,7 +67,7 @@ size_t readChunk(char *buffer, size_t size, size_t nitems, void *userdata)
 	}
 	const std::vector<unsigned char> &data = randomData();
 	for (long long copied = 0; copied < n;) {
-		const size_t chunk = std::min(static_cast<size_t>(n - copied), data.size() - t->offset);
+		const size_t chunk = (std::min)(static_cast<size_t>(n - copied), data.size() - t->offset);
 		std::memcpy(buffer + copied, data.data() + t->offset, chunk);
 		copied += static_cast<long long>(chunk);
 		t->offset = (t->offset + chunk) % data.size();
