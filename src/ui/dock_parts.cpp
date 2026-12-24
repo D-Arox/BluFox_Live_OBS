@@ -273,7 +273,7 @@ void CheckRow::set(const char *kind, const QString &title, const QString &text, 
 		QPainter p(&pm);
 		p.setRenderHint(QPainter::Antialiasing);
 		QColor tint = color;
-		tint.setAlphaF(0.16);
+		tint.setAlphaF(0.16f);
 		p.setPen(Qt::NoPen);
 		p.setBrush(tint);
 		p.drawEllipse(QRectF(0, 0, 22, 22));
