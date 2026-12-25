@@ -228,6 +228,29 @@ void paintScenePlan(QPainter &p, const QRectF &target, const ScenePlan &plan, co
 		case PartRole::Layers:
 			// the streamer's own layers: drawn by their page only
 			break;
+		case PartRole::Screen: {
+			// BluFox's screen in the channel's look (its page draws the real one):
+			// a dark picture with soft colour and the scene's name on the left
+			p.fillRect(r, QColor(0x0b, 0x10, 0x1e));
+			QRadialGradient warm(QPointF(r.left() + r.width() * 0.78, r.top() + r.height() * 0.25),
+					     r.width() * 0.45);
+			warm.setColorAt(0, QColor(255, 106, 61, 110));
+			warm.setColorAt(1, Qt::transparent);
+			p.fillRect(r, warm);
+			QRadialGradient cool(QPointF(r.left() + r.width() * 0.85, r.top() + r.height() * 0.85),
+					     r.width() * 0.4);
+			cool.setColorAt(0, QColor(54, 226, 255, 90));
+			cool.setColorAt(1, Qt::transparent);
+			p.fillRect(r, cool);
+			QFont f = p.font();
+			f.setPixelSize(qMax(4, int(96 * unit)));
+			f.setBold(true);
+			p.setFont(f);
+			p.setPen(Qt::white);
+			p.drawText(map({120, 300, 1200, 140}), Qt::AlignLeft | Qt::AlignVCenter,
+				   T(QStringLiteral("Scenes.Title.%1").arg(QString::fromLatin1(templateId(plan.tpl)))));
+			break;
+		}
 		case PartRole::Overlay: {
 			if (part.hidden)
 				break;

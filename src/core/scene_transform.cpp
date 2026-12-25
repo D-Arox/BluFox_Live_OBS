@@ -45,6 +45,17 @@ ItemTransform partTransform(const PlannedPart &part, double canvasW, double canv
 	switch (part.fit) {
 	case Fit::Stretch:
 		t.boundsType = kObsBoundsStretch;
+		// a page's crop is in 1920 x 1080 page pixels; a page made at the canvas's
+		// size (2560 x 1440, say) is cut by the same share of it
+		if ((part.role == PartRole::Overlay || part.role == PartRole::Layers ||
+		     part.role == PartRole::Screen) &&
+		    sourceW > 0 && sourceH > 0 && (sourceW != kRefWidth || sourceH != kRefHeight)) {
+			const double kx = sourceW / kRefWidth, ky = sourceH / kRefHeight;
+			crop.left = int(std::lround(crop.left * kx));
+			crop.right = int(std::lround(crop.right * kx));
+			crop.top = int(std::lround(crop.top * ky));
+			crop.bottom = int(std::lround(crop.bottom * ky));
+		}
 		break;
 	case Fit::Contain:
 		t.boundsType = kObsBoundsScaleInner;

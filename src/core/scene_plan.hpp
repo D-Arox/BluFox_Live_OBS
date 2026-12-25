@@ -85,6 +85,7 @@ enum class PartRole {
 	Camera,
 	Overlay, // a BluFox Live overlay page (browser source)
 	Layers,  // the scene's own layers page from BluFox (browser source)
+	Screen,  // the scene's screen page from BluFox (browser source, under everything)
 };
 
 // How a source fills its rectangle.
@@ -161,6 +162,10 @@ struct SceneLayoutIn {
 	std::vector<SceneItemIn> items;
 	std::vector<CameraBoxIn> cameras;
 	bool hasLayers = false;
+	// Starting soon / BRB / Ending: BluFox says what draws the screen, so the
+	// pages draw the whole picture (no background or text of the builder's own).
+	bool screenDrawn = false;
+	bool hasScreenPage = false; // a screen page for the bottom came with it
 };
 
 struct PlanInput {
@@ -188,7 +193,8 @@ const PlanOverlay *pickOverlay(const std::vector<PlanOverlay> &overlays, Overlay
 Rect overlayContentRect(OverlayKind kind);
 
 // The template's scene as BluFox's Studio arranged it: the template's own
-// background, game and text, then the camera boxes (when there is a camera),
+// background, game and text (not when BluFox draws the screen: then its screen
+// page, if any, at the bottom), then the camera boxes (when there is a camera),
 // every overlay of the scene bottom to top (z) as a full-frame page with the
 // scene's link, and the scene's layers page on top. Only overlays that are on,
 // have links and may be shown are placed (never a chat with YouTube chat).

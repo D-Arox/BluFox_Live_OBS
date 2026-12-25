@@ -13,6 +13,13 @@ VerticalScenePlan planVerticalScene(const VerticalSceneIn &in, const std::vector
 		return plan;
 	plan.tpl = *in.tpl;
 	const Rect frame{0, 0, kVerticalWidth, kVerticalHeight};
+	if (in.hasScreenPage) {
+		VerticalPart sp;
+		sp.key = "screen";
+		sp.role = VerticalRole::Screen;
+		sp.rect = frame;
+		plan.parts.push_back(sp);
+	}
 	if (hasGame && *in.tpl == SceneTemplate::Gameplay) {
 		VerticalPart g;
 		g.key = "game";

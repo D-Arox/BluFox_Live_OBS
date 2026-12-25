@@ -192,8 +192,40 @@ void testOwnersScene()
 
 } // namespace
 
+// A page made at the canvas's size: placed 1:1 (stretched to the frame), its crop
+// (1920 x 1080 page pixels) scaled to the page's size; a 1920 x 1080 page keeps it
+void testPageAtCanvasSize()
+{
+	PlannedPart chat;
+	chat.role = PartRole::Overlay;
+	chat.fit = Fit::Stretch;
+	chat.rect = {0, 64, kRefWidth, kRefHeight - 360};
+	chat.crop.top = 360;
+	const ItemTransform big = partTransform(chat, 2560, 1440, 2560, 1440);
+	CHECK_EQ(big.cropTop, 480);
+	CHECK(near(big.boundsX, 2560) && near(big.boundsY, (kRefHeight - 360) * 1440 / 1080.0));
+	// what is left of the page fills its box without being scaled up: (1440 - 480) page px -> 960 canvas px
+	CHECK(near(big.boundsY, 1440 - 480));
+	const ItemTransform same = partTransform(chat, 1920, 1080, 1920, 1080);
+	CHECK_EQ(same.cropTop, 360);
+	const ItemTransform unknown = partTransform(chat, 2560, 1440);
+	CHECK_EQ(unknown.cropTop, 360);
+	// a game capture's crop is its own pixels: never scaled
+	PlannedPart game = chat;
+	game.role = PartRole::Game;
+	CHECK_EQ(partTransform(game, 2560, 1440, 2560, 1440).cropTop, 360);
+	// the screen page fills the canvas
+	PlannedPart screen;
+	screen.role = PartRole::Screen;
+	screen.fit = Fit::Stretch;
+	screen.rect = {0, 0, kRefWidth, kRefHeight};
+	const ItemTransform s = partTransform(screen, 2560, 1440, 2560, 1440);
+	CHECK(near(s.posX, 0) && near(s.posY, 0) && near(s.boundsX, 2560) && near(s.boundsY, 1440) && s.cropTop == 0);
+}
+
 int main()
 {
+	testPageAtCanvasSize();
 	testUnrotated();
 	testRotation();
 	testCameraCover();

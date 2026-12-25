@@ -216,6 +216,27 @@ ScenePlan planLayoutScene(const SceneLayoutIn &layout, const PlanInput &in, std:
 	scene.tpl = layout.tpl;
 	if (!r.scenes.empty())
 		scene.parts = r.scenes.front().parts;
+	if (layout.screenDrawn) {
+		// BluFox draws Starting soon / BRB / Ending in the channel's look, as the
+		// Studio shows it: the builder's plain background and system-font text
+		// would only show through (or before the pages load)
+		scene.parts.erase(std::remove_if(scene.parts.begin(), scene.parts.end(),
+						 [](const PlannedPart &p) {
+							 return p.role == PartRole::Background ||
+								p.role == PartRole::Title ||
+								p.role == PartRole::Subtitle;
+						 }),
+				  scene.parts.end());
+		if (layout.hasScreenPage) {
+			PlannedPart p;
+			p.key = "screen";
+			p.role = PartRole::Screen;
+			p.fit = Fit::Stretch;
+			p.rect = {0, 0, kRefWidth, kRefHeight};
+			p.sceneId = layout.id;
+			scene.parts.insert(scene.parts.begin(), p);
+		}
+	}
 	// the camera boxes, under every overlay (the Studio draws its camera stand-ins first)
 	if (in.camera) {
 		for (size_t i = 0; i < layout.cameras.size() && i < 2; ++i) {

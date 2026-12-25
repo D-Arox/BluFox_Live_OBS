@@ -301,12 +301,19 @@ void VerticalCanvas::build(const Layout &layout)
 			case VerticalRole::Layers:
 				url = vs->layersUrl;
 				break;
+			case VerticalRole::Screen:
+				url = vs->screenUrl;
+				break;
 			}
 			if (!url.isEmpty()) {
 				OBSDataAutoRelease st = obs_data_create();
 				obs_data_set_string(st, "url", url.toUtf8().constData());
+				// exactly the vertical canvas (no scaling), its frame rate, running while hidden
 				obs_data_set_int(st, "width", kWidth);
 				obs_data_set_int(st, "height", kHeight);
+				obs_data_set_bool(st, "fps_custom", false);
+				obs_data_set_bool(st, "shutdown", false);
+				obs_data_set_bool(st, "restart_when_active", false);
 				// sounds stay with the landscape pages (OBS's audio mix): this copy is muted
 				obs_data_set_bool(st, "reroute_audio", true);
 				src = obs_source_create_private(kBrowserId, "BluFox vertical overlay", st);

@@ -167,6 +167,18 @@ void parseScenes(const QJsonObject &o, Layout &l)
 		const QString layers = s["layersUrl"].toString();
 		if (l.links && isLiveLayersUrl(layers.toStdString(), false))
 			scene.layersUrl = layers;
+		// only with links: without them no BluFox page reaches OBS, and the builder's own text stays
+		const QString screen = s["screen"].toString();
+		if (l.links && (screen == QLatin1String("placed") || screen == QLatin1String("overlay") ||
+				screen == QLatin1String("look")))
+			scene.screen = screen;
+		const QString screenUrl = s["screenUrl"].toString();
+		if (scene.screen == QLatin1String("look")) {
+			if (isLiveScreenUrl(screenUrl.toStdString(), false))
+				scene.screenUrl = screenUrl;
+			else
+				scene.screen.clear(); // no page to draw it: the builder's own text stays
+		}
 		l.scenes.push_back(scene);
 
 		const QJsonObject vs = s["vertical"].toObject();
@@ -181,6 +193,9 @@ void parseScenes(const QJsonObject &o, Layout &l)
 		const QString vlayers = vs["layersUrl"].toString();
 		if (l.links && isLiveLayersUrl(vlayers.toStdString(), true))
 			vertical.layersUrl = vlayers;
+		const QString vscreen = vs["screenUrl"].toString();
+		if (scene.screen == QLatin1String("look") && isLiveScreenUrl(vscreen.toStdString(), true))
+			vertical.screenUrl = vscreen;
 		l.verticalScenes.push_back(vertical);
 	}
 }
@@ -287,6 +302,8 @@ std::optional<SceneLayoutIn> sceneLayoutIn(const LayoutScene &scene)
 	}
 	in.cameras.assign(scene.cameras.begin(), scene.cameras.end());
 	in.hasLayers = !scene.layersUrl.isEmpty();
+	in.screenDrawn = !scene.screen.isEmpty();
+	in.hasScreenPage = !scene.screenUrl.isEmpty();
 	return in;
 }
 
@@ -322,6 +339,7 @@ VerticalSceneIn verticalSceneIn(const LayoutVerticalScene &scene)
 	}
 	in.cameras.assign(scene.cameras.begin(), scene.cameras.end());
 	in.hasLayers = !scene.layersUrl.isEmpty();
+	in.hasScreenPage = !scene.screenUrl.isEmpty();
 	return in;
 }
 
