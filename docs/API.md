@@ -179,9 +179,22 @@ the token routes answer `403 live_unavailable`, `GET channel` never succeeds, an
 hidden).
 
 - Read: `version` (grows with every **Send to OBS** on the web; 0: never sent), `overlaysChangedAt`, `links`, and
-  `overlays[]` (`id`, `kind` = `alerts`/`goal`/`chat`/`events`/`leaderboard`, `name`, `enabled`, `url`,
-  `combinedChat`). Unknown kinds, bad ids (`[A-Za-z0-9_-]{1,40}`), repeated ids and everything past 50 overlays are
-  dropped; names are cut to 64 characters without control characters.
+  `overlays[]` (`id`, `kind`, `name`, `enabled`, `url`, `combinedChat`). The plugin names `alerts`, `goal`, `chat`,
+  `events` and `leaderboard` itself; any other kind of lower-case letters (the overlay pack's and Live 3.0's) is kept
+  as "Overlay" with its BluFox name, since its page draws itself. Bad kinds and ids (`[A-Za-z0-9_-]{1,40}`), repeated
+  ids and everything past 50 overlays are dropped; names are cut to 64 characters without control characters.
+- The scenes as the Studio arranged them (`scenes[]`; servers before the overlay pack send none, and the templates'
+  own places are used): per scene `items[]` (box `x`/`y`/`width`/`height`, `rotation`, `opacity`, `hidden`, `z`, and a
+  `url` of `…/o/<token>?scene=<id>` for exactly that scene, the only query fields allowed being `product` and
+  `scene`), up to two `cameras` (boxes in the 1920 × 1080 frame), the `transition` (`cut`, or `fade` with `ms`) and a
+  `layersUrl` (`…/o/layers/<workspace>/<signature>?scene=<id>`). For each of the five template scenes BluFox sends,
+  Build and Apply place exactly what the Studio shows: the template's background, game and text, the camera in each
+  camera box (filled with the middle of the camera's picture, cropped to the box's shape), every overlay of the scene
+  bottom to top as a full-frame 1920 × 1080 browser source at 0,0 with that scene's link, hidden where it is
+  hidden in the Studio, and the layers page on top. The page draws the box at its place, size, rotation and opacity,
+  so OBS applies none of them again (no crop, no offset, no turn). Each scene's transition goes into OBS's own
+  "Transition Override" of that scene, unless the streamer set a different one in OBS. The streamer's own scenes
+  (`template: null`) are not built.
 - `url` is the overlay's private page. It is used only when it is `https://<…>.blufox-studio.com/o/<token>` (port 443,
   a token of 20 to 128 letters, digits, `-` or `_`, no query but `product=live`, no fragment); anything else is dropped
   and that overlay is left out. The link goes only into a browser source's settings inside OBS's own scene collection,
