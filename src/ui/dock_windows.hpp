@@ -3,14 +3,19 @@
 // screen and keep on top) and the mini bar (time, viewers, scenes and three
 // actions in one strip that floats over the game).
 //
-// The chat window shows the same read-only, dock-only chat as the dock: it is
-// the streamer's own window, never an OBS source, never in a scene or output.
+// The chat window shows the same dock-only chat as the dock: it is the
+// streamer's own window, never an OBS source, never in a scene or output.
+// In it the streamer can also write in Twitch chat as themselves, have the
+// BluFox bot delete a line, time out or ban its author, and switch
+// followers-only and emote-only.
 #pragma once
 
 #include "chat_view.hpp"
 #include "dock_widgets.hpp"
 #include "theme.hpp"
 
+#include <QHash>
+#include <QLineEdit>
 #include <QPointer>
 #include <QTimer>
 #include <QWidget>
@@ -34,11 +39,29 @@ protected:
 private:
 	explicit ChatWindow(QWidget *parent);
 	void setOnTop(bool on);
+	void refreshTools();
+	void send();
+	void say(const QString &text, bool problem = false);
+	void moderate(const QString &messageId, int action, const QString &name);
 	ChatPanel *panel_;
 	FilterPills *filters_;
 	QToolButton *pin_;
+	// Followers-only and emote-only (Twitch's chat modes).
+	QFrame *modes_;
+	Switch *followers_;
+	Switch *emote_;
+	// Send as yourself (Twitch).
+	QFrame *composer_;
+	QLineEdit *input_;
+	QToolButton *send_;
+	QLabel *status_;
+	QTimer statusTimer_;
+	// Lines handed to the BluFox bot to delete, and when.
+	QHash<QString, qint64> deleting_;
+	QTimer deleteCheck_;
 	ThemeColors colors_;
 	bool onTop_ = false;
+	bool sending_ = false;
 };
 
 class MiniBar : public QWidget {

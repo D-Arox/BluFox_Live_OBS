@@ -172,8 +172,12 @@ BluFoxDock::BluFoxDock(QWidget *parent) : QWidget(parent)
 		tokenRejected_ = true;
 		refresh();
 	});
-	connect(&api, &BluFoxApi::actionFinished, this,
-		[this](const QString &, bool, const QString &textKey) { flash(T(textKey)); });
+	connect(&api, &BluFoxApi::actionFinished, this, [this](const QString &action, bool ok, const QString &textKey) {
+		flash(T(textKey));
+		// A clip made while live is a moment to keep.
+		if (ok && action == QLatin1String("clip") && live_)
+			recap_.clip(QDateTime::currentMSecsSinceEpoch(), T("Recap.Clip").toStdString());
+	});
 	connect(&api, &BluFoxApi::markerAdded, this, [this](int positionSeconds) {
 		if (positionSeconds >= 0)
 			recap_.marker(positionSeconds, T("Recap.Marker").toStdString());
@@ -193,10 +197,37 @@ BluFoxDock::BluFoxDock(QWidget *parent) : QWidget(parent)
 		refreshWide();
 	});
 	connect(&liveService, &LiveService::actionFinished, this,
-		[this](const QString &, bool, const QString &textKey) { flash(T(textKey)); });
-	connect(&liveService, &LiveService::boxArtLoaded, this, [this] {
+		[this](const QString &, bool, const QString &textKey) { flash(TK(textKey)); });
+	connect(&liveService, &LiveService::boxArtLoaded, this, [this](const QString &templ) {
 		refreshInfoLine();
 		refreshMoment();
+		// The category search's results and the chosen category.
+		LiveService &live = LiveService::instance();
+		for (QLabel *art : infoResults_->findChildren<QLabel *>()) {
+			if (art->property("boxArt").toString() == templ)
+				art->setPixmap(boxArtPixmap(live.boxArt(templ), art->property("name").toString(), 36,
+							    devicePixelRatioF(), colors_));
+		}
+		if (infoCategoryArtUrl_ == templ)
+			infoCategoryArt_->setPixmap(boxArtPixmap(live.boxArt(templ), infoCategoryName_->text(), 36,
+								 devicePixelRatioF(), colors_));
+	});
+	connect(&liveService, &LiveService::boxArtFound, this, [this] { refreshMoment(); });
+	connect(&liveService, &LiveService::chatModesChanged, this, [this] { refreshMoment(); });
+	connect(&liveService, &LiveService::goalsChanged, this, [this] {
+		if (openSheet_ == Sheet::Actions)
+			refreshActionSettings();
+	});
+	connect(&liveService, &LiveService::recapChanged, this, [this] {
+		if (phase_ == Phase::After)
+			refreshAfter();
+	});
+	connect(&liveService, &LiveService::actionFinished, this, [this](const QString &action, bool ok) {
+		if (action == QLatin1String("highlights")) {
+			highlightsPosting_ = false;
+			highlightsPosted_ = highlightsPosted_ || ok;
+			refresh();
+		}
 	});
 
 	QuickRunner &runner = QuickRunner::instance();
@@ -205,6 +236,18 @@ BluFoxDock::BluFoxDock(QWidget *parent) : QWidget(parent)
 		refreshSlim();
 	});
 	connect(&runner, &QuickRunner::feedback, this, &BluFoxDock::flash);
+	connect(&runner, &QuickRunner::choiceNeeded, this, &BluFoxDock::showActionChoices);
+	connect(&runner, &QuickRunner::settingsNeeded, this, [this](QuickAction a) {
+		openActionsEditor();
+		const auto &chosen = editLayout_.chosen;
+		const auto it = std::find(chosen.begin(), chosen.end(), a);
+		if (it != chosen.end()) {
+			editSelected_ = int(it - chosen.begin());
+			refreshActionsEditor();
+		}
+		flash(T("Actions.SetUpFirst").arg(T(quickActionInfo(a).labelKey)));
+	});
+	connect(&runner, &QuickRunner::raidTargetNeeded, this, &BluFoxDock::askRaidTarget);
 
 	connect(&UpdateCheck::instance(), &UpdateCheck::updateAvailable, this, [this] { refresh(); });
 	connect(&Updater::instance(), &Updater::changed, this, &BluFoxDock::refresh);
@@ -728,6 +771,13 @@ void BluFoxDock::refresh()
 				cfg.lastPeakViewers = recap_.peakViewers();
 			cfg.save();
 			phase_ = recap_.seconds() >= 60 ? Phase::After : Phase::Before;
+			highlightsPosted_ = false;
+			// BluFox's own numbers for this stream (its statistics close the
+			// stream a little after the last output stops: ask twice).
+			if (phase_ == Phase::After) {
+				QTimer::singleShot(5000, this, [] { LiveService::instance().refreshRecap(); });
+				QTimer::singleShot(60000, this, [] { LiveService::instance().refreshRecap(); });
+			}
 			if (sheet_->isVisible())
 				closeSheet();
 		}
@@ -940,6 +990,7 @@ void BluFoxDock::flash(const QString &text)
 	feedback_->setText(text);
 	feedback_->setAccessibleDescription(text);
 	feedback_->show();
+	bar_->show();
 	feedbackTimer_.start(4000);
 }
 

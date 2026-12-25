@@ -213,9 +213,13 @@ QWidget *BluFoxDock::buildActionsSheet()
 		for (const QuickAction a : moreQuickActions(editLayout_)) {
 			const QuickActionInfo &info = quickActionInfo(a);
 			const bool works = LiveService::instance().canRun(a);
-			QAction *act = menu.addAction(
-				lineIconSet(QString::fromLatin1(info.icon), colors_.text2, colors_.text3),
-				works ? T(info.labelKey) : T("Actions.NotYet").arg(T(info.labelKey)));
+			// Say why when BluFox told us (song requests are off), else "not available yet".
+			const QString why = a == QuickAction::SkipSong && LiveService::instance().songsOff()
+						    ? T("Actions.SongsOff").arg(T(info.labelKey))
+						    : T("Actions.NotYet").arg(T(info.labelKey));
+			QAction *act = menu.addAction(lineIconSet(QString::fromLatin1(info.icon), colors_.text2,
+								  colors_.text3),
+						      works ? T(info.labelKey) : why);
 			act->setEnabled(works);
 			connect(act, &QAction::triggered, this, [this, a] {
 				if (addQuickAction(editLayout_, a)) {
@@ -374,6 +378,132 @@ void BluFoxDock::refreshActionSettings()
 			[this, scene](int i) { editLayout_.brbScene = scene->itemData(i).toString().toStdString(); });
 		add(T("Actions.Brb.Scene"), scene);
 	}
+	// Polls, predictions and the giveaway start with what is set here (the
+	// same limits as Twitch and BluFox).
+	auto field = [this](const QString &name, const QString &text, int max, const QString &placeholder) {
+		auto *e = new QLineEdit(text, editSettings_);
+		e->setObjectName(QStringLiteral("dockField"));
+		e->setAccessibleName(name);
+		e->setMaxLength(max);
+		e->setPlaceholderText(placeholder);
+		e->setMinimumWidth(170);
+		return e;
+	};
+	auto seconds = [this](const QString &name, int current, std::initializer_list<int> values) {
+		QComboBox *c = makeCombo(editSettings_, name);
+		for (const int v : values)
+			c->addItem(v < 60 ? T("Actions.Ad.Seconds").arg(v)
+					  : countText(v / 60, "Actions.Ad.OneMinute", "Actions.Ad.Minutes"),
+				   v);
+		int at = c->findData(current);
+		if (at < 0) {
+			c->addItem(T("Actions.Ad.Seconds").arg(current), current);
+			at = c->count() - 1;
+		}
+		c->setCurrentIndex(at);
+		return c;
+	};
+	if (a == QuickAction::StartPoll) {
+		QLineEdit *title = field(T("Actions.Poll.Question"), QString::fromStdString(editLayout_.poll.title),
+					 kPollTitleMax, T("Actions.Poll.QuestionHint"));
+		connect(title, &QLineEdit::textEdited, this,
+			[this](const QString &t) { editLayout_.poll.title = cutText(t.toStdString(), kPollTitleMax); });
+		add(T("Actions.Poll.Question"), title);
+		QLineEdit *choices = field(T("Actions.Poll.Choices"),
+					   QString::fromStdString(joinChoices(editLayout_.poll.choices)), 140,
+					   T("Actions.Poll.ChoicesHint"));
+		connect(choices, &QLineEdit::textEdited, this, [this](const QString &t) {
+			editLayout_.poll.choices = splitChoices(t.toStdString(), kPollChoicesMax, kChoiceMax);
+		});
+		add(T("Actions.Poll.Choices"), choices);
+		QComboBox *length = seconds(T("Actions.Poll.Length"), editLayout_.poll.seconds, {60, 120, 300, 600});
+		connect(length, &QComboBox::activated, this,
+			[this, length](int i) { editLayout_.poll.seconds = length->itemData(i).toInt(); });
+		add(T("Actions.Poll.Length"), length);
+	} else if (a == QuickAction::Prediction) {
+		QLineEdit *title = field(T("Actions.Poll.Question"),
+					 QString::fromStdString(editLayout_.prediction.title), kPredictionTitleMax,
+					 T("Actions.Prediction.QuestionHint"));
+		connect(title, &QLineEdit::textEdited, this, [this](const QString &t) {
+			editLayout_.prediction.title = cutText(t.toStdString(), kPredictionTitleMax);
+		});
+		add(T("Actions.Poll.Question"), title);
+		QLineEdit *outcomes = field(T("Actions.Prediction.Outcomes"),
+					    QString::fromStdString(joinChoices(editLayout_.prediction.outcomes)), 280,
+					    T("Actions.Prediction.OutcomesHint"));
+		connect(outcomes, &QLineEdit::textEdited, this, [this](const QString &t) {
+			editLayout_.prediction.outcomes =
+				splitChoices(t.toStdString(), kPredictionOutcomesMax, kChoiceMax);
+		});
+		add(T("Actions.Prediction.Outcomes"), outcomes);
+		QComboBox *window =
+			seconds(T("Actions.Prediction.Window"), editLayout_.prediction.seconds, {60, 120, 300, 600});
+		connect(window, &QComboBox::activated, this,
+			[this, window](int i) { editLayout_.prediction.seconds = window->itemData(i).toInt(); });
+		add(T("Actions.Prediction.Window"), window);
+	} else if (a == QuickAction::Giveaway) {
+		QLineEdit *prize = field(T("Actions.Giveaway.Prize"),
+					 QString::fromStdString(editLayout_.giveaway.prize), kGiveawayPrizeMax,
+					 T("Actions.Giveaway.PrizeHint"));
+		connect(prize, &QLineEdit::textEdited, this, [this](const QString &t) {
+			editLayout_.giveaway.prize = cutText(t.toStdString(), kGiveawayPrizeMax);
+		});
+		add(T("Actions.Giveaway.Prize"), prize);
+		QLineEdit *keyword = field(T("Actions.Giveaway.Keyword"),
+					   QString::fromStdString(editLayout_.giveaway.keyword), kGiveawayKeywordMax,
+					   QStringLiteral("!join"));
+		connect(keyword, &QLineEdit::textEdited, this, [this](const QString &t) {
+			editLayout_.giveaway.keyword = cutText(t.toStdString(), kGiveawayKeywordMax);
+		});
+		add(T("Actions.Giveaway.Keyword"), keyword);
+		QComboBox *open = makeCombo(editSettings_, T("Actions.Giveaway.Open"));
+		open->addItem(T("Actions.Giveaway.UntilEnded"), 0);
+		for (const int m : {1, 2, 5, 10, 15, 30, 60})
+			open->addItem(countText(m, "Actions.Ad.OneMinute", "Actions.Ad.Minutes"), m);
+		open->setCurrentIndex(qMax(0, open->findData(editLayout_.giveaway.minutes)));
+		connect(open, &QComboBox::activated, this,
+			[this, open](int i) { editLayout_.giveaway.minutes = open->itemData(i).toInt(); });
+		add(T("Actions.Giveaway.Open"), open);
+		QComboBox *winners = makeCombo(editSettings_, T("Actions.Giveaway.Winners"));
+		for (int n = 1; n <= 10; ++n)
+			winners->addItem(QString::number(n), n);
+		winners->setCurrentIndex(qMax(0, winners->findData(editLayout_.giveaway.winners)));
+		connect(winners, &QComboBox::activated, this,
+			[this, winners](int i) { editLayout_.giveaway.winners = winners->itemData(i).toInt(); });
+		add(T("Actions.Giveaway.Winners"), winners);
+		QComboBox *who = makeCombo(editSettings_, T("Actions.Giveaway.Who"));
+		who->addItem(T("Actions.Giveaway.Everyone"), int(GiveawayWho::Everyone));
+		who->addItem(T("Actions.Giveaway.Followers"), int(GiveawayWho::Followers));
+		who->addItem(T("Actions.Giveaway.Subs"), int(GiveawayWho::Subs));
+		who->setCurrentIndex(qMax(0, who->findData(int(editLayout_.giveaway.who))));
+		connect(who, &QComboBox::activated, this,
+			[this, who](int i) { editLayout_.giveaway.who = GiveawayWho(who->itemData(i).toInt()); });
+		add(T("Actions.Giveaway.Who"), who);
+	} else if (a == QuickAction::GoalPlusOne) {
+		const QVector<GoalOverlay> &goals = LiveService::instance().goalOverlays();
+		LiveService::instance().refreshGoalOverlays();
+		if (goals.isEmpty()) {
+			add(T("Actions.Goal.Which"), makeLabel(T("Actions.Goal.NoneYet"), "hint", editSettings_, true));
+		} else {
+			QComboBox *goal = makeCombo(editSettings_, T("Actions.Goal.Which"));
+			for (const GoalOverlay &g : goals)
+				goal->addItem(g.name.isEmpty() ? T("Actions.Goal.Unnamed") : g.name, g.id);
+			const int at = goal->findData(QString::fromStdString(editLayout_.goalOverlay));
+			goal->setCurrentIndex(qMax(0, at));
+			if (at < 0)
+				editLayout_.goalOverlay = goals.front().id.toStdString();
+			connect(goal, &QComboBox::activated, this, [this, goal](int i) {
+				editLayout_.goalOverlay = goal->itemData(i).toString().toStdString();
+			});
+			add(T("Actions.Goal.Which"), goal);
+		}
+	} else if (a == QuickAction::Raid) {
+		QLineEdit *login = field(T("Actions.Raid.Channel"), QString::fromStdString(editLayout_.raidLogin), 26,
+					 T("Actions.Raid.ChannelHint"));
+		connect(login, &QLineEdit::textEdited, this,
+			[this](const QString &t) { editLayout_.raidLogin = cleanTwitchLogin(t.toStdString()); });
+		add(T("Actions.Raid.Channel"), login);
+	}
 	// The hotkey is OBS's own: set in OBS → Settings → Hotkeys.
 	const QString hk = QuickRunner::instance().hotkeyText(a);
 	auto *hotkey = new QPushButton(hk.isEmpty() ? T("Actions.Hotkey.Set") : hk, editSettings_);
@@ -498,18 +628,20 @@ QWidget *BluFoxDock::buildStreamInfoSheet()
 {
 	QVBoxLayout *body = nullptr;
 	QWidget *footer = nullptr;
-	QWidget *page = sheetFrame(T("Info.Title"), QString(), &body, &footer);
+	QWidget *page = sheetFrame(T("Info.Title"), QStringLiteral(" "), &body, &footer);
+	// The line under the title says where the changes go (set when it opens).
+	infoSub_ = page->findChild<QLabel *>(QStringLiteral("pageNote"));
 	body->addWidget(new SectionHead(T("Info.TitleLabel"), page));
 	infoTitle_ = new QLineEdit(page);
 	infoTitle_->setObjectName(QStringLiteral("dockField"));
-	infoTitle_->setMaxLength(140);
+	infoTitle_->setMaxLength(kTitleMax);
 	infoTitle_->setAccessibleName(T("Info.TitleLabel"));
 	body->addWidget(infoTitle_);
 	infoTitleCount_ = makeLabel(QString(), "hint", page);
 	infoTitleCount_->setAlignment(Qt::AlignRight);
 	connect(infoTitle_, &QLineEdit::textChanged, this, [this](const QString &t) {
-		infoTitleCount_->setText(T("Info.Count").arg(t.size()).arg(140));
-		infoUpdate_->setEnabled(!t.trimmed().isEmpty());
+		infoTitleCount_->setText(T("Info.Count").arg(t.size()).arg(kTitleMax));
+		refreshInfoButton();
 	});
 	body->addWidget(infoTitleCount_);
 
@@ -519,58 +651,39 @@ QWidget *BluFoxDock::buildStreamInfoSheet()
 	infoSearch_->setPlaceholderText(T("Info.Search"));
 	infoSearch_->setAccessibleName(T("Info.Search"));
 	infoSearch_->setClearButtonEnabled(true);
+	infoSearchIcon_ = infoSearch_->addAction(QIcon(), QLineEdit::LeadingPosition);
 	body->addWidget(infoSearch_);
+	infoSearchState_ = makeLabel(QString(), "hint", page, true);
+	infoSearchState_->hide();
+	body->addWidget(infoSearchState_);
 	infoSearchTimer_.setSingleShot(true);
 	infoSearchTimer_.setInterval(250);
 	connect(infoSearch_, &QLineEdit::textEdited, this, [this] { infoSearchTimer_.start(); });
+	// Enter takes the first result.
+	connect(infoSearch_, &QLineEdit::returnPressed, this, [this] {
+		if (auto *first = infoResults_->findChild<QPushButton *>(QStringLiteral("categoryResult"));
+		    first && infoResults_->isVisible())
+			first->click();
+	});
 	connect(&infoSearchTimer_, &QTimer::timeout, this, [this] {
 		const QString query = infoSearch_->text().trimmed();
+		const int seq = ++infoSearchSeq_;
 		if (query.size() < 2) {
 			clearLayout(infoResultsLayout_);
 			infoResults_->hide();
+			infoSearchState_->setVisible(!query.isEmpty());
+			infoSearchState_->setText(T("Info.SearchTwo"));
+			infoCategory_->setVisible(!infoCategoryId_.isEmpty());
 			return;
 		}
-		LiveService::instance().searchCategories(query, this, [this](const QVector<CategoryResult> &results) {
-			clearLayout(infoResultsLayout_);
-			for (const CategoryResult &r : results) {
-				auto *b = new QPushButton(infoResults_);
-				b->setObjectName(QStringLiteral("categoryResult"));
-				b->setCheckable(true);
-				b->setChecked(r.id == infoCategoryId_);
-				b->setCursor(Qt::PointingHandCursor);
-				keyboardFocusRing(b);
-				b->setMinimumHeight(60);
-				auto *l = new QHBoxLayout(b);
-				l->setContentsMargins(8, 6, 8, 6);
-				l->setSpacing(12);
-				auto *art = new QLabel(b);
-				art->setFixedSize(36, 48);
-				art->setPixmap(boxArtPixmap(LiveService::instance().boxArt(r.boxArtUrl), r.name, 36,
-							    devicePixelRatioF(), colors_));
-				l->addWidget(art);
-				auto *t = new QVBoxLayout();
-				t->setSpacing(1);
-				t->addWidget(makeLabel(r.name, "eventTitle", b));
-				if (r.viewers >= 0)
-					t->addWidget(makeLabel(T("Info.Watching").arg(formatNumber(r.viewers)),
-							       "eventDetail", b));
-				l->addLayout(t, 1);
-				b->setAccessibleName(r.name);
-				const QString id = r.id, name = r.name, art2 = r.boxArtUrl;
-				connect(b, &QPushButton::clicked, this, [this, id, name, art2] {
-					infoCategoryId_ = id;
-					infoCategoryArtUrl_ = art2;
-					infoCategoryName_->setText(name);
-					infoCategoryArt_->setPixmap(boxArtPixmap(LiveService::instance().boxArt(art2),
-										 name, 36, devicePixelRatioF(),
-										 colors_));
-					infoCategory_->show();
-					infoResults_->hide();
-				});
-				infoResultsLayout_->addWidget(b);
-			}
-			infoResults_->setVisible(!results.isEmpty());
-		});
+		infoSearchState_->setText(T("Info.Searching"));
+		infoSearchState_->show();
+		LiveService::instance().searchCategories(
+			query, this, [this, seq](const QVector<CategoryResult> &results) {
+				if (seq != infoSearchSeq_)
+					return; // an older search; a newer one is on its way
+				showCategoryResults(results);
+			});
 	});
 	infoResults_ = makeCard(page, &infoResultsLayout_, 6, 6);
 	infoResultsLayout_->setSpacing(2);
@@ -599,6 +712,27 @@ QWidget *BluFoxDock::buildStreamInfoSheet()
 	tl->setContentsMargins(0, 0, 0, 0);
 	tl->setSpacing(6);
 	body->addWidget(infoTags_);
+	infoTagEdit_ = new QLineEdit(page);
+	infoTagEdit_->setObjectName(QStringLiteral("dockField"));
+	infoTagEdit_->setPlaceholderText(T("Info.TagPlaceholder"));
+	infoTagEdit_->setAccessibleName(T("Info.AddTag"));
+	infoTagEdit_->setMaxLength(kTagMax);
+	infoTagEdit_->hide();
+	connect(infoTagEdit_, &QLineEdit::returnPressed, this, [this] {
+		const QString tag = cleanTag(infoTagEdit_->text());
+		bool known = false;
+		for (const QString &t : infoTagList_)
+			known = known || t.compare(tag, Qt::CaseInsensitive) == 0;
+		if (!tag.isEmpty() && !known && infoTagList_.size() < kTagsMax) {
+			infoTagList_ << tag;
+			infoTagsChanged_ = true;
+		}
+		infoTagEdit_->clear();
+		infoTagEdit_->hide();
+		refreshInfoTags();
+		refreshInfoButton();
+	});
+	body->addWidget(infoTagEdit_);
 	infoTagsNote_ = makeLabel(T("Info.TagsNote"), "hint", page, true);
 	body->addWidget(infoTagsNote_);
 
@@ -616,6 +750,7 @@ QWidget *BluFoxDock::buildStreamInfoSheet()
 		b->setIconSize(QSize(18, 18));
 		b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
 		keyboardFocusRing(b);
+		connect(b, &QPushButton::toggled, this, [this] { refreshInfoButton(); });
 		pl->addWidget(b, 1);
 		infoPlatforms_.push_back({QString::fromUtf8(platformInfo(p).id), b});
 	}
@@ -626,15 +761,29 @@ QWidget *BluFoxDock::buildStreamInfoSheet()
 	auto *fl = static_cast<QHBoxLayout *>(footer->layout());
 	QPushButton *cancel = makeButton(T("Common.Cancel"), "quiet", 38, footer);
 	connect(cancel, &QPushButton::clicked, this, [this] { showSheet(Sheet::None); });
-	infoUpdate_ = makeButton(T("Info.UpdateEverywhere"), "primary", 40, footer);
+	infoUpdate_ = makeButton(T("Info.UpdateTwitch"), "primary", 40, footer);
 	connect(infoUpdate_, &QPushButton::clicked, this, [this] {
+		const ChannelSummary &s = BluFoxApi::instance().summary();
+		LiveService &live = LiveService::instance();
 		StreamInfoUpdate u;
-		u.title = infoTitle_->text().trimmed();
-		u.categoryId = infoCategoryId_;
+		const QString title = infoTitle_->text().simplified();
+		if (title != s.title.simplified())
+			u.title = title;
+		if (infoCategoryId_ != s.categoryId)
+			u.categoryId = infoCategoryId_;
+		u.tags = infoTagList_;
+		u.tagsChanged = infoTagsChanged_;
+		if (!live.supports(LiveFeature::StreamInfo)) {
+			// An older BluFox: only the title, on Twitch.
+			if (!u.title.isEmpty())
+				BluFoxApi::instance().setTitle(u.title);
+			showSheet(Sheet::None);
+			return;
+		}
 		for (const auto &p : infoPlatforms_)
-			if (p.second->isVisible() && p.second->isChecked())
+			if (p.second->isVisible() && p.second->isEnabled() && p.second->isChecked())
 				u.platforms << p.first;
-		LiveService::instance().updateStreamInfo(u);
+		live.updateStreamInfo(u);
 		showSheet(Sheet::None);
 	});
 	fl->addWidget(cancel);
@@ -643,44 +792,183 @@ QWidget *BluFoxDock::buildStreamInfoSheet()
 	return page;
 }
 
+void BluFoxDock::showCategoryResults(const QVector<CategoryResult> &results)
+{
+	clearLayout(infoResultsLayout_);
+	for (const CategoryResult &r : results.mid(0, 8)) {
+		auto *b = new QPushButton(infoResults_);
+		b->setObjectName(QStringLiteral("categoryResult"));
+		b->setCheckable(true);
+		b->setChecked(r.id == infoCategoryId_);
+		b->setCursor(Qt::PointingHandCursor);
+		keyboardFocusRing(b);
+		b->setMinimumHeight(60);
+		auto *l = new QHBoxLayout(b);
+		l->setContentsMargins(8, 6, 10, 6);
+		l->setSpacing(12);
+		auto *art = new QLabel(b);
+		art->setFixedSize(36, 48);
+		art->setPixmap(boxArtPixmap(LiveService::instance().boxArt(r.boxArtUrl), r.name, 36,
+					    devicePixelRatioF(), colors_));
+		art->setProperty("boxArt", r.boxArtUrl);
+		art->setProperty("name", r.name);
+		l->addWidget(art);
+		auto *t = new QVBoxLayout();
+		t->setSpacing(1);
+		t->addWidget(makeLabel(r.name, "eventTitle", b));
+		// Only when BluFox knows it (it doesn't ask Twitch for every category).
+		if (r.viewers >= 0)
+			t->addWidget(makeLabel(T("Info.Watching").arg(formatNumber(r.viewers)), "eventDetail", b));
+		l->addLayout(t, 1);
+		auto *check = new QLabel(b);
+		check->setPixmap(lineIcon(QStringLiteral("check"), colors_.emberText, 16, devicePixelRatioF()));
+		check->setVisible(r.id == infoCategoryId_);
+		l->addWidget(check);
+		b->setAccessibleName(r.name);
+		const QString id = r.id, name = r.name, art2 = r.boxArtUrl;
+		connect(b, &QPushButton::clicked, this, [this, id, name, art2] {
+			infoCategoryId_ = id;
+			infoCategoryArtUrl_ = art2;
+			infoCategoryName_->setText(name);
+			infoCategoryArt_->setPixmap(boxArtPixmap(LiveService::instance().boxArt(art2), name, 36,
+								 devicePixelRatioF(), colors_));
+			infoCategoryNote_->hide();
+			infoCategory_->show();
+			infoResults_->hide();
+			infoSearchState_->hide();
+			infoSearch_->clear();
+			refreshInfoButton();
+		});
+		infoResultsLayout_->addWidget(b);
+	}
+	infoResults_->setVisible(!results.isEmpty());
+	infoCategory_->setVisible(results.isEmpty() && !infoCategoryId_.isEmpty());
+	infoSearchState_->setText(T("Info.NoResults"));
+	infoSearchState_->setVisible(results.isEmpty());
+}
+
+void BluFoxDock::refreshInfoTags()
+{
+	auto *tl = static_cast<QHBoxLayout *>(infoTags_->layout());
+	clearLayout(tl);
+	const bool editable = LiveService::instance().supports(LiveFeature::StreamInfo);
+	for (const QString &t : infoTagList_) {
+		if (!editable) {
+			tl->addWidget(makeLabel(t, "tagPill", infoTags_));
+			continue;
+		}
+		auto *b = new QPushButton(t + QStringLiteral(" \u00d7"), infoTags_);
+		b->setObjectName(QStringLiteral("tagChip"));
+		b->setCursor(Qt::PointingHandCursor);
+		keyboardFocusRing(b);
+		b->setAccessibleName(T("Info.RemoveTag").arg(t));
+		connect(b, &QPushButton::clicked, this, [this, t] {
+			infoTagList_.removeAll(t);
+			infoTagsChanged_ = true;
+			refreshInfoTags();
+			refreshInfoButton();
+		});
+		tl->addWidget(b);
+	}
+	if (editable && infoTagList_.size() < kTagsMax) {
+		auto *add = new QPushButton(T("Info.AddTagShort"), infoTags_);
+		add->setObjectName(QStringLiteral("tagAdd"));
+		add->setCursor(Qt::PointingHandCursor);
+		keyboardFocusRing(add);
+		add->setAccessibleName(T("Info.AddTag"));
+		connect(add, &QPushButton::clicked, this, [this] {
+			infoTagEdit_->show();
+			infoTagEdit_->setFocus();
+		});
+		tl->addWidget(add);
+	}
+	tl->addStretch(1);
+	infoTags_->setVisible(editable || !infoTagList_.isEmpty());
+}
+
+void BluFoxDock::refreshInfoButton()
+{
+	if (!infoUpdate_)
+		return;
+	const ChannelSummary &s = BluFoxApi::instance().summary();
+	const bool full = LiveService::instance().supports(LiveFeature::StreamInfo);
+	const bool changed = infoTitle_->text().simplified() != s.title.simplified() ||
+			     infoCategoryId_ != s.categoryId || infoTagsChanged_;
+	int on = 0;
+	QStringList names;
+	for (const auto &p : infoPlatforms_) {
+		if (p.second->isVisible() && p.second->isEnabled() && p.second->isChecked()) {
+			++on;
+			names << p.second->text();
+		}
+	}
+	const bool any = full ? on > 0 : true;
+	infoUpdate_->setEnabled(changed && any && !infoTitle_->text().trimmed().isEmpty());
+	// "Update on Twitch" while Twitch is the only platform BluFox can change.
+	if (!full)
+		infoUpdate_->setText(T("Info.UpdateTwitch"));
+	else if (on > 1)
+		infoUpdate_->setText(T("Info.UpdateEverywhere"));
+	else
+		infoUpdate_->setText(
+			T("Info.UpdateOnName").arg(names.isEmpty() ? QStringLiteral("Twitch") : names.front()));
+}
+
 void BluFoxDock::openStreamInfo()
 {
 	const ChannelSummary &s = BluFoxApi::instance().summary();
-	const bool full = LiveService::instance().supports(LiveFeature::StreamInfo);
+	LiveService &live = LiveService::instance();
+	const bool full = live.supports(LiveFeature::StreamInfo);
+	infoSearchIcon_->setIcon(lineIconSet(QStringLiteral("search"), colors_.text3));
 	infoTitle_->setText(s.title);
 	infoCategoryId_ = s.categoryId;
 	infoCategoryArtUrl_ = s.boxArtUrl;
 	infoSearch_->setVisible(full);
 	infoSearch_->clear();
+	infoSearchState_->hide();
 	infoResults_->hide();
 	infoCategoryName_->setText(s.categoryName.isEmpty() ? T("Info.NoCategory") : s.categoryName);
-	infoCategoryArt_->setPixmap(boxArtPixmap(LiveService::instance().boxArt(s.boxArtUrl), s.categoryName, 36,
-						 devicePixelRatioF(), colors_));
-	// Until BluFox can change the category from here, say where it changes.
+	infoCategoryArt_->setPixmap(
+		boxArtPixmap(live.boxArt(s.boxArtUrl), s.categoryName, 36, devicePixelRatioF(), colors_));
+	// An older BluFox can't change the category from here: say where it changes.
 	infoCategoryNote_->setText(full ? QString() : T("Info.CategoryOnTwitch"));
 	infoCategoryNote_->setVisible(!full);
 	infoCategory_->setVisible(full ? !s.categoryId.isEmpty() : true);
-	auto *tl = static_cast<QHBoxLayout *>(infoTags_->layout());
-	clearLayout(tl);
-	for (const QString &t : s.tags)
-		tl->addWidget(makeLabel(t, "tagPill", infoTags_));
-	tl->addStretch(1);
-	infoTags_->setVisible(!s.tags.isEmpty());
-	infoTagsNote_->setVisible(!full);
-	// The platforms: the ones this stream goes to; only Twitch until BluFox
-	// can update the others.
+	infoTagList_ = s.tags;
+	infoTagsChanged_ = false;
+	infoTagEdit_->clear();
+	infoTagEdit_->hide();
+	refreshInfoTags();
+	infoTagsNote_->setText(full ? T("Info.TagsRules") : T("Info.TagsNote"));
+	// The platforms this stream goes to. Twitch is the channel's own; YouTube
+	// and Kick only where BluFox can change them (today it answers
+	// not_supported for both), otherwise shown as not possible, never as a
+	// toggle that does nothing.
 	const std::vector<Platform> mine = streamPlatforms();
+	QStringList cannot;
 	for (auto &p : infoPlatforms_) {
 		const Platform platform = platformFromId(p.first.toStdString());
-		const bool streams = std::find(mine.begin(), mine.end(), platform) != mine.end();
-		const bool can = full ? streams : platform == Platform::Twitch;
-		p.second->setVisible(can);
-		p.second->setChecked(can);
+		const bool streams = platform == Platform::Twitch ||
+				     std::find(mine.begin(), mine.end(), platform) != mine.end();
+		const bool possible = full ? live.infoResult(p.first) != QLatin1String("not_supported")
+					   : platform == Platform::Twitch;
+		p.second->setVisible(streams);
+		p.second->setEnabled(possible);
+		p.second->setChecked(possible);
+		p.second->setToolTip(possible ? QString() : T("Info.NotPossible").arg(p.second->text()));
+		p.second->setAccessibleDescription(p.second->toolTip());
+		if (streams && !possible)
+			cannot << p.second->text();
 	}
-	infoPlatformsNote_->setText(full ? QString() : T("Info.TwitchOnly"));
-	infoPlatformsNote_->setVisible(!full);
-	infoUpdate_->setText(full ? T("Info.UpdateEverywhere") : T("Info.UpdateTwitch"));
-	infoTitleCount_->setText(T("Info.Count").arg(s.title.size()).arg(140));
+	if (!full)
+		infoPlatformsNote_->setText(T("Info.TwitchOnly"));
+	else if (!cannot.isEmpty())
+		infoPlatformsNote_->setText(T("Info.CannotChange").arg(joinNames(cannot)));
+	infoPlatformsNote_->setVisible(!full || !cannot.isEmpty());
+	if (infoSub_)
+		infoSub_->setText(full ? T("Info.SubTwitch") : T("Info.SubTitleOnly"));
+	infoTitleCount_->setText(T("Info.Count").arg(s.title.size()).arg(kTitleMax));
+	refreshInfoButton();
 	showSheet(Sheet::StreamInfo);
 	infoTitle_->setFocus();
 	infoTitle_->selectAll();

@@ -23,7 +23,9 @@
 
 #include <QCheckBox>
 #include <QDateTime>
+#include <QInputDialog>
 #include <QLocale>
+#include <QMenu>
 #include <QPainter>
 
 namespace blufox {
@@ -99,12 +101,6 @@ QWidget *BluFoxDock::buildLivePage()
 	during_ = new QWidget(host);
 	buildDuring(during_, col);
 
-	feedback_ = makeLabel(QString(), "feedback", host, true);
-	feedback_->setAccessibleName(T("Dock.Feedback"));
-	feedback_->hide();
-	feedbackTimer_.setSingleShot(true);
-	connect(&feedbackTimer_, &QTimer::timeout, feedback_, &QWidget::hide);
-	col->addWidget(feedback_);
 	col->addStretch(1);
 
 	// The wide right column: activity, health, chat.
@@ -130,6 +126,18 @@ QWidget *BluFoxDock::buildLivePage()
 	auto *bl = new QVBoxLayout(bar_);
 	bl->setContentsMargins(14, 12, 14, 14);
 	bl->setSpacing(8);
+	// Answers to what was just pressed ("Poll started", "Connect BluFox
+	// again to use this"), above the buttons where they are always seen.
+	feedback_ = makeLabel(QString(), "feedback", bar_, true);
+	feedback_->setAccessibleName(T("Dock.Feedback"));
+	feedback_->setAlignment(Qt::AlignCenter);
+	feedback_->hide();
+	feedbackTimer_.setSingleShot(true);
+	connect(&feedbackTimer_, &QTimer::timeout, this, [this] {
+		feedback_->hide();
+		refresh();
+	});
+	bl->addWidget(feedback_);
 	goLive_ = makeButton(T("Dock.GoLive"), "primary", 48, bar_, QStringLiteral("radio"));
 	goLive_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 	describe(goLive_, T("Dock.GoLive"), T("Dock.GoLive.Tip"));
@@ -158,6 +166,20 @@ QWidget *BluFoxDock::buildLivePage()
 	bl->addWidget(liveButtons_);
 	postHighlights_ = makeButton(T("Recap.PostHighlights"), "primary", 44, bar_, QStringLiteral("send"));
 	postHighlights_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+	connect(postHighlights_, &QPushButton::clicked, this, [this] {
+		QVector<Highlight> list;
+		for (const StreamRecap::Moment &m : recap_.moments()) {
+			const QString title = m.kind == "raid"
+						      ? T("Recap.RaidFrom").arg(QString::fromStdString(m.title))
+						      : QString::fromStdString(m.title);
+			list.push_back({QString::fromStdString(m.kind), recap_.momentAt(m), title});
+		}
+		if (list.isEmpty())
+			return;
+		highlightsPosting_ = true;
+		postHighlights_->setEnabled(false);
+		LiveService::instance().postHighlights(list);
+	});
 	bl->addWidget(postHighlights_);
 	fullRecap_ = makeButton(T("Recap.Full"), "secondary", 40, bar_, QStringLiteral("bars"));
 	fullRecap_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -621,10 +643,15 @@ void BluFoxDock::refreshBar(const QVector<OutputStatus> &statuses)
 	addPlatform_->setVisible(before && noPlatforms);
 	liveButtons_->setVisible(during);
 	openChat_->setVisible(BluFoxApi::instance().isSignedIn());
-	postHighlights_->setVisible(after && LiveService::instance().supports(LiveFeature::PostHighlights));
+	// Posting needs moments; once posted, the button says so.
+	postHighlights_->setVisible(after && LiveService::instance().supports(LiveFeature::PostHighlights) &&
+				    !recap_.moments().empty());
+	postHighlights_->setEnabled(!highlightsPosting_ && !highlightsPosted_);
+	postHighlights_->setText(highlightsPosted_ ? T("Recap.Posted") : T("Recap.PostHighlights"));
 	fullRecap_->setVisible(after && BluFoxApi::instance().liveAvailable());
 	newStream_->setVisible(after);
-	bar_->setVisible(!goLive_->isHidden() || !addPlatform_->isHidden() || during || after);
+	bar_->setVisible(!goLive_->isHidden() || !addPlatform_->isHidden() || during || after ||
+			 !feedback_->isHidden());
 	if (before) {
 		list_->setVisible(!noPlatforms);
 		streamTo_->setVisible(!list_->isHidden());
@@ -717,9 +744,74 @@ void BluFoxDock::refreshActions()
 		const QuickActionInfo &info = quickActionInfo(a);
 		t->set(QString::fromLatin1(info.icon), T(info.labelKey), runner.note(a), runner.hotkeyText(a));
 		t->setActive(runner.isActive(a));
+		t->setProperty("action", int(a));
 		t->disconnect(this);
 		connect(t, &ActionTile::clicked, this, [a] { QuickRunner::instance().run(a); });
 	}
+}
+
+void BluFoxDock::showActionChoices(QuickAction a)
+{
+	// The choices only the streamer can make, next to the action's tile.
+	LiveService &live = LiveService::instance();
+	QMenu menu(this);
+	menu.setStyleSheet(menuStyleSheet(colors_));
+	if (a == QuickAction::Prediction && live.polls().prediction) {
+		const PollState &p = *live.polls().prediction;
+		QAction *head = menu.addAction(T("Actions.Prediction.Who").arg(p.title));
+		head->setEnabled(false);
+		for (const PollState::Choice &c : p.choices) {
+			const QString id = c.id;
+			QAction *act = menu.addAction(lineIconSet(QStringLiteral("trophy"), colors_.text2),
+						      T("Actions.Prediction.Won").arg(c.title));
+			connect(act, &QAction::triggered, this,
+				[id] { LiveService::instance().resolvePrediction(id); });
+		}
+		menu.addSeparator();
+		QAction *cancel =
+			menu.addAction(lineIconSet(QStringLiteral("x"), colors_.text2), T("Actions.Prediction.Cancel"));
+		connect(cancel, &QAction::triggered, this, [] { LiveService::instance().cancelPrediction(); });
+	} else if (a == QuickAction::Giveaway && live.giveaway().running) {
+		const GiveawayState &g = live.giveaway();
+		QAction *head = menu.addAction(T("Actions.Giveaway.Joined").arg(g.prize).arg(g.entrants));
+		head->setEnabled(false);
+		const int count = g.winnersWanted;
+		QAction *draw = menu.addAction(lineIconSet(QStringLiteral("gift"), colors_.text2),
+					       count == 1 ? T("Actions.Giveaway.DrawOne")
+							  : T("Actions.Giveaway.DrawMany").arg(count));
+		draw->setEnabled(g.entrants > 0);
+		connect(draw, &QAction::triggered, this, [count] { LiveService::instance().drawGiveaway(count); });
+		QAction *end =
+			menu.addAction(lineIconSet(QStringLiteral("stop"), colors_.text2), T("Actions.Giveaway.End"));
+		connect(end, &QAction::triggered, this, [] { LiveService::instance().endGiveaway(); });
+	} else {
+		return;
+	}
+	// Under the tile when it is on screen, else under the header.
+	QWidget *anchor = header_;
+	for (ActionTile *t : actionTiles_)
+		if (t->property("action").toInt() == int(a) && t->isVisible())
+			anchor = t;
+	if (!isVisible()) {
+		flash(T("Actions.ChooseInDock"));
+		return;
+	}
+	menu.exec(anchor->mapToGlobal(QPoint(0, anchor->height())));
+}
+
+void BluFoxDock::askRaidTarget()
+{
+	bool ok = false;
+	const QString login = QInputDialog::getText(this, T("Actions.Raid.Title"), T("Actions.Raid.Ask"),
+						    QLineEdit::Normal, QString(), &ok);
+	if (!ok)
+		return;
+	const std::string clean = cleanTwitchLogin(login.toStdString());
+	if (clean.empty()) {
+		flash(T("Actions.Raid.BadLogin"));
+		return;
+	}
+	LiveService::instance().raid(QString::fromStdString(clean));
 }
 
 void BluFoxDock::refreshHealth(const QVector<OutputStatus> &statuses)
@@ -820,19 +912,39 @@ void BluFoxDock::refreshAfter()
 		T("Recap.Ended")
 			.arg(QLocale(QString::fromUtf8(obs_get_locale())).toString(ended.time(), QLocale::ShortFormat),
 			     length));
-	const int peak = recap_.peakViewers();
+	// BluFox's statistics for this stream when it has them (the same numbers
+	// as the website), otherwise what the dock counted from the alerts.
+	const ServerRecap &server = LiveService::instance().recap();
+	const bool fromServer = recapMatches(server, recap_.startedAt());
+	const int peak = fromServer && server.peakViewers >= 0 ? server.peakViewers : recap_.peakViewers();
 	// The change against the stream before this one (saved when it ended).
 	const QString change = QString::fromStdString(percentChange(peak, previousPeak_));
 	statPeak_->set(peak >= 0 ? formatNumber(peak) : QStringLiteral("\u2014"), T("Recap.Peak"), change);
-	statFollows_->set(formatNumber(recap_.follows()), T("Recap.Follows"));
-	statSubs_->set(formatNumber(recap_.subs()), T("Recap.Subs"));
-	statTips_->set(formatNumber(recap_.tips()), T("Recap.Tips"),
-		       recap_.bits() > 0 ? T("Recap.Bits").arg(formatNumber(recap_.bits())) : QString());
-	const bool counted = LiveService::instance().supports(LiveFeature::AlertQueue);
-	statFollows_->setVisible(counted);
-	statSubs_->setVisible(counted);
-	statTips_->setVisible(counted);
-	afterNote_->setVisible(counted);
+	if (fromServer) {
+		statFollows_->set(formatNumber(server.follows), T("Recap.Follows"));
+		statSubs_->set(formatNumber(server.subs), T("Recap.Subs"));
+		// BluFox doesn't keep tips per stream yet (null): no tile rather than a 0.
+		if (server.tipsKnown)
+			statTips_->set(server.tipsAmount.isEmpty() ? formatNumber(server.tipsCount) : server.tipsAmount,
+				       T("Recap.TipsAndBits"),
+				       server.bits > 0 ? T("Recap.Bits").arg(formatNumber(server.bits)) : QString());
+		statFollows_->setVisible(true);
+		statSubs_->setVisible(true);
+		statTips_->setVisible(server.tipsKnown);
+		afterNote_->setText(T("Recap.FromBluFox"));
+		afterNote_->setVisible(true);
+	} else {
+		statFollows_->set(formatNumber(recap_.follows()), T("Recap.Follows"));
+		statSubs_->set(formatNumber(recap_.subs()), T("Recap.Subs"));
+		statTips_->set(formatNumber(recap_.tips()), T("Recap.Tips"),
+			       recap_.bits() > 0 ? T("Recap.Bits").arg(formatNumber(recap_.bits())) : QString());
+		const bool counted = LiveService::instance().supports(LiveFeature::AlertQueue);
+		statFollows_->setVisible(counted);
+		statSubs_->setVisible(counted);
+		statTips_->setVisible(counted);
+		afterNote_->setText(T("Recap.Counted"));
+		afterNote_->setVisible(counted);
+	}
 
 	clearLayout(momentsLayout_);
 	const auto &moments = recap_.moments();
@@ -845,6 +957,7 @@ void BluFoxDock::refreshAfter()
 		auto *icon = new QLabel(row);
 		icon->setFixedSize(30, 30);
 		const bool raid = mo.kind == "raid";
+		const bool clip = mo.kind == "clip";
 		QPixmap pm(QSize(30, 30) * devicePixelRatioF());
 		pm.setDevicePixelRatio(devicePixelRatioF());
 		pm.fill(Qt::transparent);
@@ -858,8 +971,9 @@ void BluFoxDock::refreshAfter()
 			p.setBrush(bg);
 			p.drawRoundedRect(QRectF(0, 0, 30, 30), 9, 9);
 			p.drawPixmap(QPointF(8, 8),
-				     lineIcon(raid ? QStringLiteral("users") : QStringLiteral("bookmark"), tint, 14,
-					      devicePixelRatioF()));
+				     lineIcon(raid ? QStringLiteral("users")
+						   : (clip ? QStringLiteral("scissors") : QStringLiteral("bookmark")),
+					      tint, 14, devicePixelRatioF()));
 		}
 		icon->setPixmap(pm);
 		rl->addWidget(icon);

@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "chat_view.hpp"
+#include "dock_widgets.hpp"
 #include "i18n.hpp"
 
 #include "../core/contrast.hpp"
 #include "../net/blufox_api.hpp"
+#include "../net/dock_routes.hpp"
 
+#include <QAbstractTextDocumentLayout>
+#include <QContextMenuEvent>
 #include <QMenu>
+#include <QTextBlock>
 #include <QResizeEvent>
 #include <QScrollBar>
 #include <QUrl>
@@ -37,6 +42,16 @@ std::string lineKey(const ChatLine &l)
 	return (l.platform == ChatPlatform::YouTube ? "y:" : "t:") + l.id;
 }
 
+constexpr const char *kMessageScheme = "msg:";
+
+QString messageIdOf(const QString &href)
+{
+	if (!href.startsWith(QLatin1String(kMessageScheme)))
+		return QString();
+	const QString id = href.mid(4);
+	return isChatMessageId(id) ? id : QString();
+}
+
 } // namespace
 
 ChatBrowser::ChatBrowser(QWidget *parent) : QTextBrowser(parent)
@@ -47,6 +62,8 @@ ChatBrowser::ChatBrowser(QWidget *parent) : QTextBrowser(parent)
 	setUndoRedoEnabled(false);
 	setFrameShape(QFrame::NoFrame);
 	setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	// Hovering a line shows its moderation buttons.
+	viewport()->setMouseTracking(true);
 }
 
 QVariant ChatBrowser::loadResource(int type, const QUrl &name)
@@ -56,6 +73,70 @@ QVariant ChatBrowser::loadResource(int type, const QUrl &name)
 	const QString which = name.path();
 	const Platform p = which == QLatin1String("youtube") ? Platform::YouTube : Platform::Twitch;
 	return platformTile(p, 18, devicePixelRatioF()).toImage();
+}
+
+QString ChatBrowser::messageAt(const QPoint &viewportPos, QRect *lineRect) const
+{
+	// The whole line counts, not only its letters: the anchor of the block
+	// nearest to the pointer, when the pointer is within that line.
+	const QPointF docPos(viewportPos.x() + horizontalScrollBar()->value(),
+			     viewportPos.y() + verticalScrollBar()->value());
+	const int pos = document()->documentLayout()->hitTest(docPos, Qt::FuzzyHit);
+	if (pos < 0)
+		return QString();
+	const QTextBlock block = document()->findBlock(pos);
+	if (!block.isValid())
+		return QString();
+	QString id;
+	for (QTextBlock::iterator it = block.begin(); !it.atEnd() && id.isEmpty(); ++it)
+		id = messageIdOf(it.fragment().charFormat().anchorHref());
+	if (id.isEmpty())
+		return QString();
+	QTextCursor start(block);
+	QTextCursor end(block);
+	end.movePosition(QTextCursor::EndOfBlock);
+	// The line's padding (7 px above and below) belongs to it.
+	const int top = cursorRect(start).top() - 8;
+	const int bottom = cursorRect(end).bottom() + 8;
+	if (viewportPos.y() < top || viewportPos.y() > bottom)
+		return QString();
+	if (lineRect)
+		*lineRect = QRect(0, top, viewport()->width(), bottom - top);
+	return id;
+}
+
+void ChatBrowser::mouseMoveEvent(QMouseEvent *e)
+{
+	QTextBrowser::mouseMoveEvent(e);
+	QRect rect;
+	const QString id = messageAt(e->position().toPoint(), &rect);
+	// Lines are not links to follow: no pointing hand.
+	viewport()->setCursor(Qt::ArrowCursor);
+	emit lineHovered(id, rect);
+}
+
+void ChatBrowser::leaveEvent(QEvent *e)
+{
+	QTextBrowser::leaveEvent(e);
+	emit lineHovered(QString(), QRect());
+}
+
+void ChatBrowser::contextMenuEvent(QContextMenuEvent *e)
+{
+	QString id;
+	QPoint at = e->globalPos();
+	if (e->reason() == QContextMenuEvent::Keyboard) {
+		// A line reached with Tab: the text cursor is on its anchor.
+		id = messageIdOf(textCursor().charFormat().anchorHref());
+		at = viewport()->mapToGlobal(cursorRect().bottomLeft());
+	} else {
+		id = messageAt(e->pos(), nullptr);
+	}
+	if (id.isEmpty()) {
+		QTextBrowser::contextMenuEvent(e);
+		return;
+	}
+	emit lineMenu(id, at);
 }
 
 ChatPanel::ChatPanel(Mode mode, QWidget *parent) : QWidget(parent), mode_(mode)
@@ -152,9 +233,110 @@ ChatPanel::ChatPanel(Mode mode, QWidget *parent) : QWidget(parent), mode_(mode)
 		}
 	});
 
+	// Delete / Time out / Ban, over the line the pointer is on (moderation only).
+	modBar_ = new QFrame(listHost_);
+	modBar_->setObjectName(QStringLiteral("modBar"));
+	auto *mb = new QHBoxLayout(modBar_);
+	mb->setContentsMargins(3, 3, 3, 3);
+	mb->setSpacing(2);
+	const std::pair<const char *, const char *> mods[] = {{"trash", "ChatWindow.Delete"},
+							      {"clock", "ChatWindow.Timeout"},
+							      {"lock", "ChatWindow.Ban"}};
+	for (int i = 0; i < 3; ++i) {
+		QToolButton *b = makeIconButton(QString::fromLatin1(mods[i].first), T(mods[i].second), modBar_, 26);
+		b->setProperty("modAction", i);
+		connect(b, &QToolButton::clicked, this, [this, i] {
+			if (!modId_.isEmpty())
+				emit moderateRequested(modId_, i, namesById_.value(modId_));
+			hideModBar();
+		});
+		mb->addWidget(b);
+	}
+	modBar_->hide();
+	modHide_.setSingleShot(true);
+	modHide_.setInterval(300);
+	connect(&modHide_, &QTimer::timeout, this, [this] {
+		if (modBar_->underMouse()) {
+			modHide_.start();
+		} else {
+			hideModBar();
+		}
+	});
+	connect(view_, &ChatBrowser::lineHovered, this, &ChatPanel::showModBar);
+	connect(view_, &ChatBrowser::lineMenu, this, &ChatPanel::showModMenu);
+	connect(view_->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] {
+		if (!rendering_)
+			hideModBar();
+	});
+
 	connect(&BluFoxApi::instance(), &BluFoxApi::chatUpdated, this, &ChatPanel::refresh);
 	connect(&BluFoxApi::instance(), &BluFoxApi::signedInChanged, this, &ChatPanel::refresh);
 	setMode(mode);
+}
+
+void ChatPanel::hideModBar()
+{
+	modBar_->hide();
+}
+
+void ChatPanel::setModeration(bool on)
+{
+	if (moderation_ == on)
+		return;
+	moderation_ = on;
+	hideModBar();
+	lastRendered_.clear();
+	lastHtml_.clear();
+	refresh();
+}
+
+void ChatPanel::showModBar(const QString &messageId, const QRect &lineRect)
+{
+	if (!moderation_ || messageId.isEmpty()) {
+		if (modBar_->isVisible())
+			modHide_.start();
+		return;
+	}
+	modHide_.stop();
+	modId_ = messageId;
+	const QString name = namesById_.value(messageId);
+	for (QToolButton *b : modBar_->findChildren<QToolButton *>()) {
+		const int i = b->property("modAction").toInt();
+		const char *key = i == 0 ? "ChatWindow.DeleteFrom"
+					 : (i == 1 ? "ChatWindow.TimeoutName" : "ChatWindow.BanName");
+		b->setAccessibleName(T(key).arg(name));
+		b->setToolTip(b->accessibleName());
+	}
+	modBar_->adjustSize();
+	const QPoint top = view_->viewport()->mapTo(listHost_, lineRect.topLeft());
+	const int y = qBound(0, top.y() + (lineRect.height() - modBar_->height()) / 2,
+			     qMax(0, listHost_->height() - modBar_->height()));
+	modBar_->move(listHost_->width() - modBar_->width() - 22, y);
+	modBar_->raise();
+	modBar_->show();
+}
+
+void ChatPanel::showModMenu(const QString &messageId, const QPoint &globalPos)
+{
+	if (!moderation_)
+		return;
+	const QString name = namesById_.value(messageId);
+	QMenu menu(this);
+	menu.setStyleSheet(menuStyleSheet(colors_));
+	QAction *del = menu.addAction(lineIconSet(QStringLiteral("trash"), colors_.text2),
+				      T("ChatWindow.DeleteFrom").arg(name));
+	QAction *timeout = menu.addAction(lineIconSet(QStringLiteral("clock"), colors_.text2),
+					  T("ChatWindow.TimeoutName").arg(name));
+	menu.addSeparator();
+	QAction *ban =
+		menu.addAction(lineIconSet(QStringLiteral("lock"), colors_.bad), T("ChatWindow.BanName").arg(name));
+	QAction *picked = menu.exec(globalPos);
+	if (picked == del)
+		emit moderateRequested(messageId, 0, name);
+	else if (picked == timeout)
+		emit moderateRequested(messageId, 1, name);
+	else if (picked == ban)
+		emit moderateRequested(messageId, 2, name);
 }
 
 void ChatPanel::setMode(Mode mode)
@@ -177,7 +359,15 @@ void ChatPanel::applyTheme(const ThemeColors &c)
 	options_->setIconSize(QSize(20, 20));
 	options_->menu()->setStyleSheet(menuStyleSheet(c));
 	pill_->setIcon(lineIconSet(QStringLiteral("chevd"), c.text));
+	for (QToolButton *b : modBar_->findChildren<QToolButton *>()) {
+		const int i = b->property("modAction").toInt();
+		setIconButtonIcon(b,
+				  i == 0 ? QStringLiteral("trash")
+					 : (i == 1 ? QStringLiteral("clock") : QStringLiteral("lock")),
+				  i == 2 ? c.bad : c.text2, 15);
+	}
 	lastRendered_.clear();
+	lastHtml_.clear();
 	refresh();
 }
 
@@ -238,6 +428,7 @@ void ChatPanel::setFilter(Filter f)
 		return;
 	filter_ = f;
 	lastRendered_.clear();
+	lastHtml_.clear();
 	refresh();
 }
 
@@ -300,6 +491,7 @@ void ChatPanel::refresh()
 	QString html;
 	html.reserve(static_cast<qsizetype>(lines.size()) * 220);
 	html += QStringLiteral("<div style=\"font-size:14px;\">");
+	namesById_.clear();
 	for (const ChatLine &l : lines) {
 		if ((filter_ == Filter::Twitch && l.platform != ChatPlatform::Twitch) ||
 		    (filter_ == Filter::YouTube && l.platform != ChatPlatform::YouTube))
@@ -321,17 +513,36 @@ void ChatPanel::refresh()
 			}
 		}
 		const QString textColor = l.bot ? colors_.text2.name() : colors_.text.name();
+		// Twitch lines can be moderated from the chat window: the line is an
+		// anchor that names its message (never followed, only hovered).
+		const QString id = QString::fromStdString(l.id);
+		const bool moderatable = moderation_ && l.platform == ChatPlatform::Twitch && !l.bot &&
+					 isChatMessageId(id);
+		if (moderatable)
+			namesById_.insert(id, QString::fromStdString(l.name));
+		const QString open = moderatable ? QStringLiteral("<a href=\"%1%2\" style=\"text-decoration:none;\">")
+							   .arg(QLatin1String(kMessageScheme), id)
+						 : QString();
+		const QString close = moderatable ? QStringLiteral("</a>") : QString();
 		html += QStringLiteral(
 				"<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"margin:0 14px 0 14px;\">"
 				"<tr><td width=\"27\" valign=\"top\" style=\"padding-top:9px;\">"
 				"<img src=\"%1:%2\" width=\"18\" height=\"18\" alt=\"%3\"></td>"
-				"<td valign=\"top\" style=\"padding:7px 0 7px 0; line-height:145%;\">"
+				"<td valign=\"top\" style=\"padding:7px 0 7px 0; line-height:145%;\">%8"
 				"<span style=\"color:%4; font-weight:700;\">%5</span> "
-				"<span style=\"color:%6;\">%7</span></td></tr></table>")
+				"<span style=\"color:%6;\">%7</span>%9</td></tr></table>")
 				.arg(QLatin1String(kIconScheme), platformKey(l.platform), platformName(l.platform),
-				     nameColor.name(), name, textColor, text);
+				     nameColor.name(), name, textColor, text, open, close);
 	}
 	html += QStringLiteral("</div>");
+	// Nothing new: keep the list as it is (the pointer's moderation buttons
+	// and a line reached with Tab stay where they are).
+	if (html == lastHtml_) {
+		countUnread();
+		return;
+	}
+	lastHtml_ = html;
+	hideModBar();
 
 	QScrollBar *bar = view_->verticalScrollBar();
 	const bool atBottom = bar->value() >= bar->maximum() - 4;
@@ -344,6 +555,7 @@ void ChatPanel::refresh()
 			++added;
 		}
 	}
+	rendering_ = true;
 	view_->setHtml(html);
 	if (atBottom) {
 		bar->setValue(bar->maximum());
@@ -357,6 +569,7 @@ void ChatPanel::refresh()
 			placePill();
 		}
 	}
+	rendering_ = false;
 	lastRendered_ = newest;
 	view_->setAccessibleDescription(T("Chat.Count").arg(static_cast<int>(lines.size())));
 	countUnread();

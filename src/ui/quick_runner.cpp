@@ -4,6 +4,7 @@
 
 #include "../core/status.hpp"
 #include "../multistream/config.hpp"
+#include "../multistream/output_manager.hpp"
 #include "../net/blufox_api.hpp"
 #include "../net/live_service.hpp"
 #include "../scenes/obs_control.hpp"
@@ -58,6 +59,26 @@ QuickRunner::QuickRunner()
 		emit changed();
 	});
 	connect(&BluFoxApi::instance(), &BluFoxApi::summaryUpdated, this, &QuickRunner::changed);
+	connect(&LiveService::instance(), &LiveService::engageChanged, this, &QuickRunner::changed);
+	connect(&LiveService::instance(), &LiveService::chatModesChanged, this, &QuickRunner::changed);
+	connect(&LiveService::instance(), &LiveService::goalsChanged, this, &QuickRunner::changed);
+	connect(&OutputManager::instance(), &OutputManager::liveChanged, this, &QuickRunner::updateWanted);
+	connect(&BluFoxApi::instance(), &BluFoxApi::signedInChanged, this, &QuickRunner::updateWanted);
+	updateWanted();
+}
+
+void QuickRunner::updateWanted()
+{
+	// Polls, the prediction and the giveaway are asked for while live and on
+	// the quick actions; the chat modes for Emote-only.
+	const bool live = OutputManager::instance().anyActive();
+	const bool engage = hasQuickAction(layout_, QuickAction::StartPoll) ||
+			    hasQuickAction(layout_, QuickAction::Prediction) ||
+			    hasQuickAction(layout_, QuickAction::Giveaway);
+	LiveService::instance().setEngageWanted(live && engage,
+						live && hasQuickAction(layout_, QuickAction::EmoteOnly));
+	if (hasQuickAction(layout_, QuickAction::GoalPlusOne))
+		LiveService::instance().refreshGoalOverlays();
 }
 
 void QuickRunner::setLayout(const QuickActionLayout &layout)
@@ -66,6 +87,7 @@ void QuickRunner::setLayout(const QuickActionLayout &layout)
 	Config &cfg = Config::instance();
 	cfg.quickActions = QString::fromStdString(serializeQuickActions(layout));
 	cfg.save();
+	updateWanted();
 	emit changed();
 }
 
@@ -154,6 +176,17 @@ QString QuickRunner::note(QuickAction a) const
 		const int s = obsctl::replayBufferSeconds();
 		return s > 0 ? T("Actions.Seconds").arg(s) : QString();
 	}
+	const LiveService &live = LiveService::instance();
+	if (a == QuickAction::StartPoll && live.polls().poll)
+		return T("Actions.Note.Running");
+	if (a == QuickAction::Prediction && live.polls().prediction)
+		return live.polls().prediction->status == QLatin1String("LOCKED") ? T("Actions.Note.PickWinner")
+										  : T("Actions.Note.Open");
+	if (a == QuickAction::Giveaway && live.giveaway().running)
+		return live.giveaway().open ? T("Actions.Note.Joined").arg(live.giveaway().entrants)
+					    : T("Actions.Note.Closed");
+	if (a == QuickAction::Raid && live.raidPending())
+		return T("Actions.Note.Raiding");
 	return QString();
 }
 
@@ -174,9 +207,33 @@ bool QuickRunner::isActive(QuickAction a) const
 		return chatHidden_;
 	case QuickAction::RunAd:
 		return adTimer_.isActive();
+	case QuickAction::StartPoll:
+		return LiveService::instance().polls().poll.has_value();
+	case QuickAction::Prediction:
+		return LiveService::instance().polls().prediction.has_value();
+	case QuickAction::Giveaway:
+		return LiveService::instance().giveaway().running;
+	case QuickAction::ShieldMode:
+		return LiveService::instance().shieldActive().value_or(false);
+	case QuickAction::EmoteOnly: {
+		const ChatModes &m = LiveService::instance().chatModes();
+		return m.valid && m.emoteOnly;
+	}
+	case QuickAction::Raid:
+		return LiveService::instance().raidPending();
 	default:
 		return false;
 	}
+}
+
+QString QuickRunner::goalOverlay() const
+{
+	const QVector<GoalOverlay> &goals = LiveService::instance().goalOverlays();
+	const QString picked = QString::fromStdString(layout_.goalOverlay);
+	for (const GoalOverlay &g : goals)
+		if (g.id == picked)
+			return picked;
+	return goals.size() == 1 ? goals.front().id : QString();
 }
 
 bool QuickRunner::canRun(QuickAction a) const
@@ -310,15 +367,62 @@ void QuickRunner::run(QuickAction a)
 			obsctl::startRecording();
 		break;
 	case QuickAction::StartPoll:
-	case QuickAction::Giveaway:
-	case QuickAction::ShieldMode:
-	case QuickAction::EmoteOnly:
-	case QuickAction::Prediction:
-	case QuickAction::SkipSong:
-	case QuickAction::Raid:
-	case QuickAction::GoalPlusOne:
-		// Not offered until BluFox has their routes (canRun is false).
+		if (live.polls().poll)
+			live.endPoll();
+		else if (pollReady(layout_.poll))
+			live.startPoll(layout_.poll);
+		else
+			emit settingsNeeded(a);
 		break;
+	case QuickAction::Prediction:
+		if (!live.polls().prediction) {
+			if (predictionReady(layout_.prediction))
+				live.startPrediction(layout_.prediction);
+			else
+				emit settingsNeeded(a);
+		} else if (live.polls().prediction->status == QLatin1String("ACTIVE")) {
+			live.lockPrediction(); // no more bets; then pick the winner
+		} else {
+			emit choiceNeeded(a);
+		}
+		break;
+	case QuickAction::Giveaway:
+		if (live.giveaway().running)
+			emit choiceNeeded(a); // draw or end
+		else if (giveawayReady(layout_.giveaway))
+			live.startGiveaway(layout_.giveaway);
+		else
+			emit settingsNeeded(a);
+		break;
+	case QuickAction::ShieldMode:
+		live.setShield(!live.shieldActive().value_or(false));
+		break;
+	case QuickAction::EmoteOnly:
+		live.toggleEmoteOnly();
+		break;
+	case QuickAction::SkipSong:
+		live.skipSong();
+		break;
+	case QuickAction::Raid:
+		if (live.raidPending())
+			live.cancelRaid();
+		else if (!layout_.raidLogin.empty())
+			live.raid(QString::fromStdString(layout_.raidLogin));
+		else
+			emit raidTargetNeeded();
+		break;
+	case QuickAction::GoalPlusOne: {
+		const QString goal = goalOverlay();
+		if (!goal.isEmpty()) {
+			live.addToGoal(goal, 1);
+		} else if (live.goalOverlays().isEmpty()) {
+			live.refreshGoalOverlays();
+			emit feedback(T("Action.Goal.None"));
+		} else {
+			emit settingsNeeded(a);
+		}
+		break;
+	}
 	}
 	emit changed();
 }
