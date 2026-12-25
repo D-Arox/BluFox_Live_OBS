@@ -207,7 +207,7 @@ HttpResponse HttpClient::perform(const HttpRequest &request)
 		headers = curl_slist_append(headers, auth.c_str());
 		secrets::wipe(auth);
 	}
-	if (request.method == "POST") {
+	if (request.method == "POST" || request.method == "PUT") {
 		// "Content-Type:" with no value removes curl's form default for an empty body.
 		headers = curl_slist_append(headers,
 					    request.body.empty() ? "Content-Type:" : "Content-Type: application/json");
@@ -242,8 +242,10 @@ HttpResponse HttpClient::perform(const HttpRequest &request)
 	curl_easy_setopt(curl, CURLOPT_HEADERDATA, &header);
 	curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
 	curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, progress);
-	if (request.method == "POST") {
+	if (request.method == "POST" || request.method == "PUT") {
 		curl_easy_setopt(curl, CURLOPT_POST, 1L);
+		if (request.method == "PUT")
+			curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "PUT");
 		curl_easy_setopt(curl, CURLOPT_POSTFIELDS, request.body.c_str());
 		curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(request.body.size()));
 	}

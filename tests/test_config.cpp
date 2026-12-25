@@ -29,6 +29,13 @@ int main()
 	data.scenesLayoutVersion = 7;
 	data.scenesLayoutDismissed = 8;
 	data.scenesOverlaysSeen = QStringLiteral("2026-12-11T09:00:00.000Z");
+	data.quickActions = QStringLiteral("marker,clip|cols=4|ad=90,BRB,1|clip=1|brb=");
+	data.startScene = QStringLiteral("Starting soon");
+	data.lastStreamEndedAt = 1766620080000;
+	data.lastStreamSeconds = 13260;
+	data.lastPeakViewers = 1612;
+	data.replayAlsoClip = true;
+	data.miniBarOnTop = false;
 
 	Destination yt;
 	yt.id = QStringLiteral("a1");
@@ -83,6 +90,13 @@ int main()
 		CHECK_EQ(back.scenesLayoutVersion, 7);
 		CHECK_EQ(back.scenesLayoutDismissed, 8);
 		CHECK(back.scenesOverlaysSeen == QStringLiteral("2026-12-11T09:00:00.000Z"));
+		CHECK(back.quickActions == data.quickActions);
+		CHECK(back.startScene == QStringLiteral("Starting soon"));
+		CHECK_EQ(back.lastStreamEndedAt, qint64(1766620080000));
+		CHECK_EQ(back.lastStreamSeconds, qint64(13260));
+		CHECK_EQ(back.lastPeakViewers, 1612);
+		CHECK(back.replayAlsoClip);
+		CHECK(!back.miniBarOnTop);
 		CHECK_EQ(back.destinations.size(), 3);
 		if (back.destinations.size() == 3) {
 			const Destination &a = back.destinations[0];

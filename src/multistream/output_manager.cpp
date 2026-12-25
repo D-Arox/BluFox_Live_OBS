@@ -783,6 +783,24 @@ void OutputManager::updateStats()
 		obs_output_release(main);
 }
 
+std::map<QString, uint64_t> OutputManager::sentBytes() const
+{
+	std::map<QString, uint64_t> out;
+	if (!frontendReady_)
+		return out;
+	for (const auto &entry : runtimes_) {
+		const Runtime &rt = *entry.second;
+		if (rt.output && obs_output_active(rt.output))
+			out[entry.first] = obs_output_get_total_bytes(rt.output);
+	}
+	if (obs_output_t *main = obs_frontend_get_streaming_output()) {
+		if (obs_output_active(main))
+			out[QStringLiteral("__main__")] = obs_output_get_total_bytes(main);
+		obs_output_release(main);
+	}
+	return out;
+}
+
 QStringList OutputManager::livePlatformIds() const
 {
 	QStringList ids;

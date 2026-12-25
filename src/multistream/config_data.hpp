@@ -72,6 +72,18 @@ struct ConfigData {
 	int scenesLayoutVersion = 0;
 	int scenesLayoutDismissed = 0;
 	QString scenesOverlaysSeen;
+	// Dock 4: the quick actions (core/quick_actions serializeQuickActions),
+	// the scene Go live switches to first (empty: stay), the last stream's
+	// end, length and peak viewers (for "Last stream …" and the recap's
+	// change), saving a replay also makes a Twitch clip, the mini bar stays
+	// on top, and the dock's size picked automatically or kept slim.
+	QString quickActions;
+	QString startScene;
+	qint64 lastStreamEndedAt = 0; // ms since 1970, 0: none yet
+	qint64 lastStreamSeconds = 0;
+	int lastPeakViewers = -1;
+	bool replayAlsoClip = false;
+	bool miniBarOnTop = true;
 };
 
 QByteArray serializeConfig(const ConfigData &data);

@@ -9,6 +9,7 @@
 #include <plugin-support.h>
 #include <obs-module.h>
 
+#include "../core/activity.hpp"
 #include "../core/avatar.hpp"
 
 #include <QBuffer>
@@ -88,6 +89,27 @@ QJsonObject parseObject(const QByteArray &body)
 {
 	const QJsonDocument doc = QJsonDocument::fromJson(body);
 	return doc.isObject() ? doc.object() : QJsonObject();
+}
+
+// A picture from the image host: PNG or JPEG by its first bytes, matching its
+// Content-Type, at most kMaxAvatarSide pixels a side. Null otherwise.
+QImage decodeImage(const HttpResponse &r)
+{
+	if (r.body.empty())
+		return QImage();
+	const auto *bytes = reinterpret_cast<const unsigned char *>(r.body.data());
+	const ImageType type = sniffImageType(bytes, r.body.size());
+	if (!isAcceptedImage(r.contentType, type))
+		return QImage();
+	QByteArray data = QByteArray::fromStdString(r.body);
+	QBuffer buffer(&data);
+	buffer.open(QIODevice::ReadOnly);
+	QImageReader reader(&buffer, type == ImageType::Png ? "png" : "jpeg");
+	reader.setDecideFormatFromContent(false);
+	const QSize size = reader.size();
+	if (!size.isValid() || size.width() > kMaxAvatarSide || size.height() > kMaxAvatarSide)
+		return QImage();
+	return reader.read();
 }
 
 } // namespace
@@ -353,6 +375,23 @@ void BluFoxApi::refreshSummary()
 			raid.at = parseTime(r["at"]);
 			s.lastRaid = raid;
 		}
+		if (o["category"].isObject()) {
+			const QJsonObject c = o["category"].toObject();
+			s.categoryId = c["id"].toString().left(40);
+			s.categoryName = c["name"].toString().left(140);
+			const QString art = c["boxArtUrl"].toString();
+			// Checked with the size filled in: only Twitch's CDN over https.
+			if (art.size() <= 1024 &&
+			    isAllowedHttpsUrl(boxArtUrl(art.toStdString(), 72, 96), imageAllowlist()))
+				s.boxArtUrl = art;
+		}
+		for (const QJsonValue &t : o["tags"].toArray()) {
+			if (s.tags.size() >= 10)
+				break;
+			const QString tag = t.toString().left(25);
+			if (!tag.isEmpty())
+				s.tags << tag;
+		}
 		const QJsonObject can = o["can"].toObject();
 		s.canTitle = can["title"].toBool();
 		s.canClip = can["clip"].toBool();
@@ -386,21 +425,9 @@ void BluFoxApi::loadAvatar(const QString &url)
 	// No bearerToken: the BluFox token never goes to the image host (and the
 	// HTTP client would refuse it).
 	HttpClient::instance().send(std::move(req), this, [this, url](const HttpResponse &r) {
-		if (url != avatarUrl_ || r.status != 200 || r.body.empty())
+		if (url != avatarUrl_ || r.status != 200)
 			return;
-		const auto *bytes = reinterpret_cast<const unsigned char *>(r.body.data());
-		const ImageType type = sniffImageType(bytes, r.body.size());
-		if (!isAcceptedImage(r.contentType, type))
-			return;
-		QByteArray data = QByteArray::fromStdString(r.body);
-		QBuffer buffer(&data);
-		buffer.open(QIODevice::ReadOnly);
-		QImageReader reader(&buffer, type == ImageType::Png ? "png" : "jpeg");
-		reader.setDecideFormatFromContent(false);
-		const QSize size = reader.size();
-		if (!size.isValid() || size.width() > kMaxAvatarSide || size.height() > kMaxAvatarSide)
-			return;
-		QImage image = reader.read();
+		const QImage image = decodeImage(r);
 		if (image.isNull())
 			return;
 		avatar_ = image;
@@ -529,6 +556,16 @@ QString BluFoxApi::errorKeyFor(int status, const QByteArray &body)
 	const QString code = o["code"].toString();
 	if (status == 409 && code == QLatin1String("not_live"))
 		return QStringLiteral("Dock.NeedsLive");
+	if (status == 409 && code == QLatin1String("no_alerts"))
+		return QStringLiteral("Dock.Error.NoAlerts");
+	if (status == 409 && code == QLatin1String("chat_connect"))
+		return QStringLiteral("Dock.Error.ChatConnect");
+	if (status == 409 && code == QLatin1String("missing_scope"))
+		return QStringLiteral("Dock.Error.MissingScope");
+	if (needsReconnect(status, body))
+		return QStringLiteral("Dock.Error.Reconnect");
+	if (status == 403 && code == QLatin1String("live_locked"))
+		return QStringLiteral("Dock.Error.LiveLocked");
 	if ((status == 409 && code == QLatin1String("twitch")) || status == 502)
 		return QStringLiteral("Dock.Error.Twitch");
 	if (status == 409)
@@ -538,6 +575,56 @@ QString BluFoxApi::errorKeyFor(int status, const QByteArray &body)
 	if (status == 429)
 		return QStringLiteral("Dock.Error.TooFast");
 	return QStringLiteral("Dock.Action.Failed");
+}
+
+bool BluFoxApi::needsReconnect(int status, const QByteArray &body)
+{
+	return status == 403 && parseObject(body)["error"].toString() == QLatin1String("insufficient_scope");
+}
+
+void BluFoxApi::call(const char *method, const QString &path, const QByteArray &json, QObject *context,
+		     std::function<void(int, const QByteArray &)> done)
+{
+	if (!isSignedIn()) {
+		done(401, QByteArray());
+		return;
+	}
+	HttpRequest req;
+	req.method = method;
+	req.url = endpoint(path.toUtf8().constData());
+	req.body = json.toStdString();
+	req.bearerToken = token_;
+	req.allowlist = blufoxAllowlist();
+	QPointer<QObject> guard(context);
+	HttpClient::instance().send(std::move(req), this, [this, guard, done](const HttpResponse &r) {
+		if (handleAuthFailure(r.status)) {
+			if (guard)
+				done(401, QByteArray());
+			return;
+		}
+		if (guard)
+			done(r.status, QByteArray::fromStdString(r.body));
+	});
+}
+
+void BluFoxApi::loadImage(const QString &url, QObject *context, std::function<void(const QImage &)> done)
+{
+	if (!isAllowedHttpsUrl(url.toStdString(), imageAllowlist())) {
+		done(QImage());
+		return;
+	}
+	HttpRequest req;
+	req.url = url.toStdString();
+	req.accept = "image/png, image/jpeg";
+	req.allowlist = imageAllowlist();
+	req.maxBytes = kMaxAvatarBytes;
+	// No bearerToken: the BluFox token never goes to the image host.
+	QPointer<QObject> guard(context);
+	HttpClient::instance().send(std::move(req), this, [guard, done](const HttpResponse &r) {
+		if (!guard)
+			return;
+		done(r.status == 200 ? decodeImage(r) : QImage());
+	});
 }
 
 void BluFoxApi::setTitle(const QString &title)
@@ -601,6 +688,10 @@ void BluFoxApi::addMarker()
 		if (handleAuthFailure(status))
 			return;
 		const bool ok = status == 200;
+		if (ok) {
+			const QJsonValue pos = parseObject(data)["positionSeconds"];
+			emit markerAdded(pos.isDouble() ? qMax(0, pos.toInt()) : -1);
+		}
 		emit actionFinished("marker", ok, ok ? QStringLiteral("Dock.Marker.Done") : errorKeyFor(status, data));
 	});
 }

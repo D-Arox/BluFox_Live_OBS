@@ -110,6 +110,9 @@ public:
 	void reloadConfig();
 
 	QStringList livePlatformIds() const;
+	// Bytes each running output has sent so far (obs_output_get_total_bytes),
+	// by id; OBS's own stream is "__main__". For the dock's measured bitrate.
+	std::map<QString, uint64_t> sentBytes() const;
 	qint64 liveSinceMs() const;
 
 signals:

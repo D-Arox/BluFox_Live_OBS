@@ -4,39 +4,76 @@
     <file>icons/custom.svg</file>
     <file>icons/fox.png</file>
     <file>icons/kick.svg</file>
+    <file>icons/line-bars.svg</file>
+    <file>icons/line-bell.svg</file>
+    <file>icons/line-bookmark.svg</file>
     <file>icons/line-cam.svg</file>
     <file>icons/line-chat.svg</file>
     <file>icons/line-check.svg</file>
+    <file>icons/line-chev.svg</file>
     <file>icons/line-chevd.svg</file>
     <file>icons/line-chevl.svg</file>
     <file>icons/line-chevr.svg</file>
     <file>icons/line-clip.svg</file>
+    <file>icons/line-clock.svg</file>
     <file>icons/line-copy.svg</file>
+    <file>icons/line-dollar.svg</file>
     <file>icons/line-dots.svg</file>
     <file>icons/line-download.svg</file>
     <file>icons/line-edit.svg</file>
     <file>icons/line-ext.svg</file>
+    <file>icons/line-external.svg</file>
+    <file>icons/line-eye.svg</file>
+    <file>icons/line-eyeoff.svg</file>
     <file>icons/line-film.svg</file>
     <file>icons/line-game.svg</file>
     <file>icons/line-gear.svg</file>
+    <file>icons/line-gift.svg</file>
     <file>icons/line-globe.svg</file>
+    <file>icons/line-grid.svg</file>
+    <file>icons/line-heart.svg</file>
     <file>icons/line-help.svg</file>
     <file>icons/line-home.svg</file>
     <file>icons/line-info.svg</file>
+    <file>icons/line-keyboard.svg</file>
     <file>icons/line-layers.svg</file>
     <file>icons/line-lock.svg</file>
     <file>icons/line-marker.svg</file>
+    <file>icons/line-megaphone.svg</file>
     <file>icons/line-mic.svg</file>
+    <file>icons/line-monitor.svg</file>
+    <file>icons/line-move.svg</file>
+    <file>icons/line-music.svg</file>
     <file>icons/line-paste.svg</file>
+    <file>icons/line-pause.svg</file>
+    <file>icons/line-pencil.svg</file>
+    <file>icons/line-pin.svg</file>
     <file>icons/line-play.svg</file>
     <file>icons/line-plus.svg</file>
     <file>icons/line-radio.svg</file>
+    <file>icons/line-rec.svg</file>
+    <file>icons/line-redo.svg</file>
     <file>icons/line-refresh.svg</file>
+    <file>icons/line-repeat.svg</file>
+    <file>icons/line-scissors.svg</file>
+    <file>icons/line-search.svg</file>
     <file>icons/line-send.svg</file>
+    <file>icons/line-shield.svg</file>
     <file>icons/line-sidebar.svg</file>
+    <file>icons/line-skip.svg</file>
+    <file>icons/line-sparkles.svg</file>
     <file>icons/line-spin.svg</file>
+    <file>icons/line-stop.svg</file>
+    <file>icons/line-target.svg</file>
+    <file>icons/line-ticker.svg</file>
     <file>icons/line-title.svg</file>
     <file>icons/line-trash.svg</file>
+    <file>icons/line-trophy.svg</file>
+    <file>icons/line-users.svg</file>
+    <file>icons/line-video.svg</file>
+    <file>icons/line-volume.svg</file>
+    <file>icons/line-volx.svg</file>
+    <file>icons/line-vote.svg</file>
     <file>icons/line-warn.svg</file>
     <file>icons/line-wifi.svg</file>
     <file>icons/line-x.svg</file>
