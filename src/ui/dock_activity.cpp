@@ -12,6 +12,7 @@
 #include "../scenes/obs_control.hpp"
 
 #include <QDateTime>
+#include <QLocale>
 #include <QPainter>
 
 namespace blufox {
@@ -202,6 +203,10 @@ QFrame *BluFoxDock::buildMomentCard(QWidget *parent)
 	});
 	connect(momentShout_, &QPushButton::clicked, this, [this] { LiveService::instance().shoutOut(momentQid_); });
 	connect(momentThank_, &QPushButton::clicked, this, [this] { LiveService::instance().thank(momentQid_); });
+	connect(momentFollowers_, &QPushButton::clicked, this, [] {
+		LiveService &live = LiveService::instance();
+		live.setFollowersOnly(!(live.chatModes().valid && live.chatModes().followersOnly));
+	});
 	card->hide();
 	return card;
 }
@@ -486,6 +491,24 @@ void BluFoxDock::refreshMoment()
 				    ? T("Moment.SameGame").arg(q(e.game))
 				    : T("Moment.Game").arg(q(e.game)));
 	}
+	// From BluFox's raid history: "Raided you once before, in October."
+	if (e.raidsBefore == 0) {
+		context << T("Moment.FirstRaid");
+	} else if (e.raidsBefore > 0) {
+		QString when;
+		if (e.lastRaidAt > 0) {
+			const QDate d = QDateTime::fromMSecsSinceEpoch(e.lastRaidAt).date();
+			const QLocale locale(QString::fromUtf8(obs_get_locale()));
+			when = locale.monthName(d.month(), QLocale::LongFormat);
+			if (d.year() != QDate::currentDate().year())
+				when += QLatin1Char(' ') + QString::number(d.year());
+		}
+		if (e.raidsBefore == 1)
+			context << (when.isEmpty() ? T("Moment.RaidedOnce") : T("Moment.RaidedOnceIn").arg(when));
+		else
+			context << (when.isEmpty() ? T("Moment.RaidedTimes").arg(e.raidsBefore)
+						   : T("Moment.RaidedTimesIn").arg(e.raidsBefore).arg(when));
+	}
 	if (!e.startedAt && e.etaMs >= 0)
 		context << T("Moment.Eta").arg(qMax<qint64>(1, (e.etaMs + 999) / 1000));
 	else if (e.startedAt > 0)
@@ -493,8 +516,12 @@ void BluFoxDock::refreshMoment()
 	momentText_->setText(context.join(QLatin1Char(' ')));
 	momentText_->setVisible(!context.isEmpty());
 	momentArt_->setVisible(!e.game.empty());
-	if (!e.game.empty())
-		momentArt_->setPixmap(boxArtPixmap(QImage(), q(e.game), 30, dpr, colors_));
+	if (!e.game.empty()) {
+		// The raider's game with its real box art from Twitch, found by name.
+		LiveService &live = LiveService::instance();
+		const QString templ = live.supports(LiveFeature::StreamInfo) ? live.boxArtFor(q(e.game)) : QString();
+		momentArt_->setPixmap(boxArtPixmap(live.boxArt(templ), q(e.game), 30, dpr, colors_));
+	}
 	const QString chatting = obsctl::findScene(justChattingNames());
 	momentScene_->setText(chatting);
 	momentScene_->setProperty("scene", chatting);
@@ -502,7 +529,20 @@ void BluFoxDock::refreshMoment()
 	describe(momentScene_, T("Moment.SwitchTo").arg(chatting));
 	momentShout_->setVisible(LiveService::instance().supports(LiveFeature::ShoutOut));
 	momentThank_->setVisible(LiveService::instance().supports(LiveFeature::Thank) && canThank(e));
-	momentFollowers_->setVisible(LiveService::instance().supports(LiveFeature::FollowersOnly));
+	// Followers-only, as Twitch has it now (asked once per raid).
+	LiveService &live = LiveService::instance();
+	const bool modes = live.supports(LiveFeature::ChatModes);
+	if (modes && momentModesAsked_ != momentQid_) {
+		momentModesAsked_ = momentQid_;
+		live.refreshChatModes();
+	}
+	const bool followersOn = live.chatModes().valid && live.chatModes().followersOnly;
+	momentFollowers_->setVisible(modes);
+	momentFollowers_->setText(followersOn ? T("Moment.FollowersOnlyOn") : T("Moment.FollowersOnly"));
+	momentFollowers_->setProperty("on", followersOn);
+	repolish(momentFollowers_);
+	describe(momentFollowers_, momentFollowers_->text(),
+		 followersOn ? T("Moment.FollowersOnlyOff.Tip") : T("Moment.FollowersOnly.Tip"));
 	moment_->setAccessibleDescription(momentTitle_->text() + QStringLiteral(". ") + momentText_->text());
 }
 

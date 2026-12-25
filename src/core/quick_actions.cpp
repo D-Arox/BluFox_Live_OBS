@@ -56,7 +56,7 @@ std::string escape(std::string_view s)
 	std::string out;
 	for (const char ch : s) {
 		const auto c = static_cast<unsigned char>(ch);
-		if (c == '%' || c == ',' || c == '|' || c == '=' || c < 0x20) {
+		if (c == '%' || c == ',' || c == '|' || c == '=' || c == ';' || c < 0x20) {
 			out += '%';
 			out += hex[c >> 4];
 			out += hex[c & 15];
@@ -109,7 +109,177 @@ int toInt(std::string_view s, int fallback)
 	return v;
 }
 
+bool isSpace(char c)
+{
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+std::string_view trim(std::string_view s)
+{
+	while (!s.empty() && isSpace(s.front()))
+		s.remove_prefix(1);
+	while (!s.empty() && isSpace(s.back()))
+		s.remove_suffix(1);
+	return s;
+}
+
+std::string lower(std::string_view s)
+{
+	std::string out(s);
+	for (char &c : out)
+		if (c >= 'A' && c <= 'Z')
+			c = static_cast<char>(c - 'A' + 'a');
+	return out;
+}
+
+std::string joinEscaped(const std::vector<std::string> &items)
+{
+	std::string out;
+	for (size_t i = 0; i < items.size(); ++i) {
+		if (i)
+			out += ';';
+		out += escape(items[i]);
+	}
+	return out;
+}
+
+std::vector<std::string> splitEscaped(std::string_view s, int maxItems, int maxLength)
+{
+	std::vector<std::string> out;
+	if (s.empty())
+		return out;
+	for (const std::string_view part : split(s, ';')) {
+		const std::string item = cutText(unescape(part), maxLength);
+		if (!item.empty() && int(out.size()) < maxItems)
+			out.push_back(item);
+	}
+	return out;
+}
+
 } // namespace
+
+int clampPollSeconds(int seconds)
+{
+	return std::clamp(seconds, 15, 1800);
+}
+
+int clampPredictionSeconds(int seconds)
+{
+	return std::clamp(seconds, 30, 1800);
+}
+
+int clampGiveawayMinutes(int minutes)
+{
+	return minutes <= 0 ? 0 : (std::min)(minutes, 120); // (): windows.h min macro
+}
+
+int clampGiveawayWinners(int winners)
+{
+	return std::clamp(winners, 1, 10);
+}
+
+std::string cutText(std::string_view text, int max)
+{
+	const std::string_view t = trim(text);
+	std::string out;
+	int count = 0;
+	for (size_t i = 0; i < t.size();) {
+		const auto c = static_cast<unsigned char>(t[i]);
+		size_t len = 1;
+		if (c >= 0xF0)
+			len = 4;
+		else if (c >= 0xE0)
+			len = 3;
+		else if (c >= 0xC0)
+			len = 2;
+		if (i + len > t.size() || count >= max)
+			break;
+		out.append(t.substr(i, len));
+		i += len;
+		++count;
+	}
+	return std::string(trim(out));
+}
+
+std::vector<std::string> splitChoices(std::string_view text, int maxItems, int maxLength)
+{
+	std::vector<std::string> out;
+	std::vector<std::string> seen;
+	for (const std::string_view part : split(text, ',')) {
+		const std::string item = cutText(part, maxLength);
+		if (item.empty())
+			continue;
+		const std::string key = lower(item);
+		if (std::find(seen.begin(), seen.end(), key) != seen.end())
+			continue;
+		if (int(out.size()) >= maxItems)
+			break;
+		seen.push_back(key);
+		out.push_back(item);
+	}
+	return out;
+}
+
+std::string joinChoices(const std::vector<std::string> &choices)
+{
+	std::string out;
+	for (size_t i = 0; i < choices.size(); ++i) {
+		if (i)
+			out += ", ";
+		out += choices[i];
+	}
+	return out;
+}
+
+bool pollReady(const PollSettings &s)
+{
+	return !s.title.empty() && s.choices.size() >= 2;
+}
+
+bool predictionReady(const PredictionSettings &s)
+{
+	return !s.title.empty() && s.outcomes.size() >= 2;
+}
+
+bool giveawayReady(const GiveawaySettings &s)
+{
+	return !s.prize.empty() && !s.keyword.empty();
+}
+
+std::string cleanTwitchLogin(std::string_view text)
+{
+	std::string_view t = trim(text);
+	if (!t.empty() && t.front() == '@')
+		t.remove_prefix(1);
+	if (t.empty() || t.size() > 25)
+		return std::string();
+	for (const char c : t)
+		if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'))
+			return std::string();
+	return lower(t);
+}
+
+const char *giveawayWhoId(GiveawayWho who)
+{
+	switch (who) {
+	case GiveawayWho::Followers:
+		return "followers";
+	case GiveawayWho::Subs:
+		return "subs";
+	case GiveawayWho::Everyone:
+		break;
+	}
+	return "everyone";
+}
+
+GiveawayWho parseGiveawayWho(std::string_view id)
+{
+	if (id == "followers")
+		return GiveawayWho::Followers;
+	if (id == "subs")
+		return GiveawayWho::Subs;
+	return GiveawayWho::Everyone;
+}
 
 const std::array<QuickActionInfo, kQuickActionCount> &quickActionCatalog()
 {
@@ -204,6 +374,15 @@ std::string serializeQuickActions(const QuickActionLayout &layout)
 	       (layout.ad.backAfter ? "1" : "0");
 	out += std::string("|clip=") + (layout.clip.alsoMarker ? "1" : "0");
 	out += "|brb=" + escape(layout.brbScene);
+	out += "|poll=" + std::to_string(layout.poll.seconds) + ',' + escape(layout.poll.title) + ',' +
+	       joinEscaped(layout.poll.choices);
+	out += "|pred=" + std::to_string(layout.prediction.seconds) + ',' + escape(layout.prediction.title) + ',' +
+	       joinEscaped(layout.prediction.outcomes);
+	const GiveawaySettings &g = layout.giveaway;
+	out += "|give=" + std::to_string(g.minutes) + ',' + std::to_string(g.winners) + ',' + giveawayWhoId(g.who) +
+	       ',' + escape(g.keyword) + ',' + escape(g.prize);
+	out += "|goal=" + escape(layout.goalOverlay);
+	out += "|raid=" + layout.raidLogin;
 	return out;
 }
 
@@ -238,6 +417,36 @@ QuickActionLayout parseQuickActions(std::string_view text)
 			out.clip.alsoMarker = v == "1";
 		} else if (k == "brb") {
 			out.brbScene = unescape(v);
+		} else if (k == "poll") {
+			const auto f = split(v, ',');
+			out.poll.seconds = clampPollSeconds(toInt(f[0], 120));
+			out.poll.title = f.size() > 1 ? cutText(unescape(f[1]), kPollTitleMax) : std::string();
+			out.poll.choices = f.size() > 2 ? splitEscaped(f[2], kPollChoicesMax, kChoiceMax)
+							: std::vector<std::string>();
+		} else if (k == "pred") {
+			const auto f = split(v, ',');
+			out.prediction.seconds = clampPredictionSeconds(toInt(f[0], 120));
+			out.prediction.title = f.size() > 1 ? cutText(unescape(f[1]), kPredictionTitleMax)
+							    : std::string();
+			out.prediction.outcomes = f.size() > 2 ? splitEscaped(f[2], kPredictionOutcomesMax, kChoiceMax)
+							       : std::vector<std::string>();
+		} else if (k == "give") {
+			const auto f = split(v, ',');
+			GiveawaySettings &g = out.giveaway;
+			g.minutes = clampGiveawayMinutes(toInt(f[0], 0));
+			g.winners = f.size() > 1 ? clampGiveawayWinners(toInt(f[1], 1)) : 1;
+			g.who = f.size() > 2 ? parseGiveawayWho(f[2]) : GiveawayWho::Everyone;
+			g.keyword = f.size() > 3 ? cutText(unescape(f[3]), kGiveawayKeywordMax) : std::string();
+			g.prize = f.size() > 4 ? cutText(unescape(f[4]), kGiveawayPrizeMax) : std::string();
+		} else if (k == "goal") {
+			const std::string id = unescape(v);
+			bool ok = id.size() <= 40;
+			for (const char c : id)
+				ok = ok && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+					    (c >= '0' && c <= '9') || c == '-' || c == '_');
+			out.goalOverlay = ok ? id : std::string();
+		} else if (k == "raid") {
+			out.raidLogin = cleanTwitchLogin(v);
 		}
 	}
 	return out;

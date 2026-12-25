@@ -42,17 +42,28 @@ public:
 
 	// The most recent real raid's queue id, for Shout-out.
 	QString lastRaidQid() const;
+	// The goal overlay Goal +1 adds to: the one picked, or the only one.
+	QString goalOverlay() const;
 
 signals:
 	void changed();
 	// A plain-language answer for the dock ("Marker set", "Works while you are live").
 	void feedback(const QString &text);
+	// The action needs a choice only the streamer can make (the prediction's
+	// winner, draw or end the giveaway): the dock shows the choices.
+	void choiceNeeded(QuickAction a);
+	// The action's settings are missing (a poll without a question): the
+	// dock opens the quick action editor on it.
+	void settingsNeeded(QuickAction a);
+	// Raid without a channel set: the dock asks for one.
+	void raidTargetNeeded();
 
 private:
 	QuickRunner();
 	static void hotkeyPressed(void *data, obs_hotkey_id id, obs_hotkey_t *key, bool pressed);
 	void runAd();
 	void toggleBrb();
+	void updateWanted();
 	QString brbScene() const;
 
 	QuickActionLayout layout_;

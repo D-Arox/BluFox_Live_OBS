@@ -54,6 +54,7 @@
 namespace blufox {
 
 struct OutputStatus;
+struct CategoryResult;
 class MicMeter;
 
 class BluFoxDock : public QWidget {
@@ -127,6 +128,8 @@ private:
 	void refreshStartOn();
 	void refreshLiveScenes();
 	void refreshActions();
+	void showActionChoices(QuickAction a);
+	void askRaidTarget();
 	void refreshHealth(const QVector<OutputStatus> &statuses);
 	void refreshEvent();
 	void refreshAfter();
@@ -168,6 +171,9 @@ private:
 	void refreshActionsEditor();
 	void refreshActionSettings();
 	void openStreamInfo();
+	void showCategoryResults(const QVector<CategoryResult> &results);
+	void refreshInfoTags();
+	void refreshInfoButton();
 	void refreshHealthSheet(const QVector<OutputStatus> &statuses);
 	void refreshRecordingSheet();
 	void refreshHotkeysSheet();
@@ -192,12 +198,15 @@ private:
 	QString programScene_;
 	QString previewScene_;
 	StreamRecap recap_;
+	bool highlightsPosting_ = false;
+	bool highlightsPosted_ = false;
 	int startViewers_ = -1;
 	int previousPeak_ = -1; // the stream before this one, for the recap's change
 	int activitySeen_ = 0;  // events seen when Activity was last open
 	QString activitySeenKey_;
 	QString momentQid_;
 	QString momentDismissed_;
+	QString momentModesAsked_;
 	std::map<QString, BitrateMeter> meters_;
 	std::map<QString, int> sentKbps_;
 	double cpu_ = -1.0;
@@ -407,9 +416,16 @@ private:
 	int dragIndex_ = -1;
 
 	QWidget *infoSheet_;
+	QLabel *infoSub_ = nullptr;
 	QLineEdit *infoTitle_;
 	QLabel *infoTitleCount_;
 	QLineEdit *infoSearch_;
+	QAction *infoSearchIcon_ = nullptr;
+	QLabel *infoSearchState_ = nullptr;
+	int infoSearchSeq_ = 0;
+	QLineEdit *infoTagEdit_ = nullptr;
+	QStringList infoTagList_;
+	bool infoTagsChanged_ = false;
 	QFrame *infoCategory_;
 	QLabel *infoCategoryArt_;
 	QLabel *infoCategoryName_;
@@ -420,7 +436,7 @@ private:
 	QLabel *infoTagsNote_;
 	std::vector<std::pair<QString, QPushButton *>> infoPlatforms_;
 	QLabel *infoPlatformsNote_;
-	QPushButton *infoUpdate_;
+	QPushButton *infoUpdate_ = nullptr;
 	QString infoCategoryId_;
 	QString infoCategoryArtUrl_;
 	QTimer infoSearchTimer_;

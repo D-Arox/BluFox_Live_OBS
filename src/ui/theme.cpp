@@ -402,6 +402,15 @@ QString dockStyleSheet(const ThemeColors &c)
 %R QToolButton#iconButton:hover { background: @raised; }
 %R QToolButton#iconButton:checked { background: @emberTint; }
 %R QToolButton#iconButton:disabled { background: transparent; }
+%R QFrame#chatModes { background: transparent; border: 0; border-bottom: 1px solid @line; }
+%R QFrame#composer { background: transparent; border: 0; }
+%R QLabel#chatStatus { font-size: 12px; color: @t2; }
+%R QLabel#chatStatus[problem="true"] { color: @warn; }
+%R QToolButton#sendButton { background: @ember; border: 2px solid transparent; border-radius: 10px; }
+%R QToolButton#sendButton:hover { background: @emberHover; }
+%R QToolButton#sendButton:disabled { background: @raised; }
+%R QToolButton#sendButton:focus { border: 2px solid @focus; }
+%R QFrame#modBar { background: @menu; border: 1px solid @buttonBorder; border-radius: 9px; }
 %R QToolButton#iconButton[keyFocus="true"] { border: 2px solid @focus; }
 %R QFrame#dockTabs { background: @bg; border: 0; border-bottom: 1px solid @line; }
 %R QPushButton#dockTab { background: transparent; color: @t2; border: 1px solid transparent; border-radius: 8px; min-height: 30px; max-height: 30px; padding: 0 6px; font-size: 12.5px; font-weight: 500; }
@@ -443,6 +452,7 @@ QString dockStyleSheet(const ThemeColors &c)
 %R QLabel#momentTitle { font-size: 18px; font-weight: 700; color: @t; }
 %R QLabel#momentText { font-size: 12.5px; color: @t2; }
 %R QFrame#momentCard QPushButton[kind="secondary"] { background: @raised; }
+%R QFrame#momentCard QPushButton[kind="secondary"][on="true"] { background: @emberTint; color: @emberText; border-color: @emberLine; }
 %R QFrame#queueCard { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @emberTint, stop:1 @base); border: 1px solid @emberLine; border-radius: 12px; }
 %R QLabel#queueState { font-size: 12px; font-weight: 700; color: @t2; }
 %R QLabel#queueState[playing="true"] { color: @emberText; }
@@ -460,7 +470,13 @@ QString dockStyleSheet(const ThemeColors &c)
 %R QPushButton#platformToggle { background: @base; color: @t3; border: 1px solid @line; border-radius: 9px; min-height: 38px; font-size: 12.5px; font-weight: 600; padding: 0 8px; }
 %R QPushButton#platformToggle:checked { color: @t; border-color: @emberLine; }
 %R QPushButton#platformToggle[keyFocus="true"] { border: 2px solid @focus; }
-%R QPushButton#categoryResult { background: transparent; border: 1px solid transparent; border-radius: 10px; text-align: left; }
+%R QPushButton#platformToggle:disabled { background: transparent; color: @t3; border: 1px dashed @line; }
+%R QPushButton#tagChip { background: @raised; color: @t2; border: 1px solid @line; border-radius: 11px; min-height: 22px; max-height: 22px; padding: 0 8px; font-size: 12px; font-weight: 600; }
+%R QPushButton#tagChip:hover { color: @t; border-color: @buttonBorder; }
+%R QPushButton#tagAdd { background: transparent; color: @t3; border: 1px dashed @line; border-radius: 11px; min-height: 22px; max-height: 22px; padding: 0 8px; font-size: 12px; font-weight: 600; }
+%R QPushButton#tagAdd:hover { color: @t; }
+%R QPushButton#tagChip[keyFocus="true"], %R QPushButton#tagAdd[keyFocus="true"] { border: 2px solid @focus; }
+%R QPushButton#categoryResult { background: transparent; border: 1px solid transparent; border-radius: 10px; text-align: left; padding: 0; min-height: 60px; max-height: 60px; }
 %R QPushButton#categoryResult:hover { background: @raised; }
 %R QPushButton#categoryResult:checked { background: @emberTint; border-color: @emberLine; }
 %R QLabel#keyCap { background: @raised; color: @t; border: 1px solid @line; border-radius: 5px; padding: 1px 7px; font-family: Consolas, "JetBrains Mono", "DejaVu Sans Mono", monospace; font-size: 12px; font-weight: 700; }

@@ -81,6 +81,7 @@ target_sources(
     src/net/http_client.cpp
     src/net/blufox_api.cpp
     src/net/live_service.cpp
+    src/net/dock_routes.cpp
     src/net/update_check.cpp
     src/net/updater.cpp
     src/net/ingest_probe.cpp

@@ -7,6 +7,7 @@
 #include "../multistream/config.hpp"
 #include "../multistream/output_manager.hpp"
 #include "../net/blufox_api.hpp"
+#include "../net/live_service.hpp"
 #include "../scenes/obs_control.hpp"
 
 #include <obs-module.h>
@@ -15,6 +16,7 @@
 #include <QDateTime>
 #include <QGuiApplication>
 #include <QLocale>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScreen>
@@ -42,7 +44,7 @@ ChatWindow::ChatWindow(QWidget *parent) : QWidget(parent, Qt::Window)
 	setAttribute(Qt::WA_DeleteOnClose, true);
 	setWindowTitle(T("ChatWindow.Title"));
 	setWindowIcon(logoIcon());
-	resize(380, 520);
+	resize(380, 560);
 	auto *col = new QVBoxLayout(this);
 	col->setContentsMargins(0, 0, 0, 0);
 	col->setSpacing(0);
@@ -62,18 +64,187 @@ ChatWindow::ChatWindow(QWidget *parent) : QWidget(parent, Qt::Window)
 	row->addWidget(pin_);
 	col->addWidget(bar);
 
+	// Twitch's chat modes, as Twitch has them now.
+	modes_ = new QFrame(this);
+	modes_->setObjectName(QStringLiteral("chatModes"));
+	auto *mr = new QHBoxLayout(modes_);
+	mr->setContentsMargins(14, 6, 12, 6);
+	mr->setSpacing(8);
+	followers_ = new Switch(modes_);
+	followers_->setAccessibleName(T("ChatModes.Followers"));
+	emote_ = new Switch(modes_);
+	emote_->setAccessibleName(T("ChatModes.Emote"));
+	mr->addWidget(makeLabel(T("ChatModes.Followers"), "settingsLabel", modes_));
+	mr->addWidget(followers_);
+	mr->addStretch(1);
+	mr->addWidget(makeLabel(T("ChatModes.Emote"), "settingsLabel", modes_));
+	mr->addWidget(emote_);
+	modes_->hide();
+	col->addWidget(modes_);
+	connect(followers_, &Switch::clicked, this, [this](bool on) {
+		followers_->setEnabled(false);
+		LiveService::instance().setFollowersOnly(on);
+	});
+	connect(emote_, &Switch::clicked, this, [this](bool on) {
+		emote_->setEnabled(false);
+		LiveService::instance().setEmoteOnly(on);
+	});
+
 	panel_ = new ChatPanel(ChatPanel::Mode::Column, this);
 	col->addWidget(panel_, 1);
+
+	status_ = makeLabel(QString(), "chatStatus", this, true);
+	status_->setContentsMargins(14, 4, 14, 0);
+	status_->hide();
+	col->addWidget(status_);
+	statusTimer_.setSingleShot(true);
+	connect(&statusTimer_, &QTimer::timeout, status_, &QWidget::hide);
+
+	// Send as yourself, in Twitch chat.
+	composer_ = new QFrame(this);
+	composer_->setObjectName(QStringLiteral("composer"));
+	auto *cr = new QHBoxLayout(composer_);
+	cr->setContentsMargins(10, 8, 10, 10);
+	cr->setSpacing(8);
+	input_ = new QLineEdit(composer_);
+	input_->setObjectName(QStringLiteral("dockField"));
+	input_->setMaxLength(kChatSendMax);
+	input_->setAccessibleName(T("ChatWindow.SendName"));
+	cr->addWidget(input_, 1);
+	send_ = makeIconButton(QStringLiteral("send"), T("ChatWindow.Send"), composer_, 38);
+	send_->setObjectName(QStringLiteral("sendButton"));
+	cr->addWidget(send_);
+	col->addWidget(composer_);
+	connect(input_, &QLineEdit::returnPressed, this, &ChatWindow::send);
+	connect(send_, &QToolButton::clicked, this, &ChatWindow::send);
+	connect(input_, &QLineEdit::textChanged, this, [this] { refreshTools(); });
 
 	connect(filters_, &FilterPills::chosen, this, [this](const QString &id) {
 		panel_->setFilter(id == QLatin1String("twitch")
 					  ? ChatPanel::Filter::Twitch
 					  : (id == QLatin1String("youtube") ? ChatPanel::Filter::YouTube
 									    : ChatPanel::Filter::All));
+		refreshTools();
 	});
 	connect(pin_, &QToolButton::toggled, this, &ChatWindow::setOnTop);
 	connect(&BluFoxApi::instance(), &BluFoxApi::chatUpdated, panel_, &ChatPanel::refresh);
+	connect(&BluFoxApi::instance(), &BluFoxApi::summaryUpdated, this, &ChatWindow::refreshTools);
+	connect(&BluFoxApi::instance(), &BluFoxApi::signedInChanged, this, &ChatWindow::refreshTools);
+	connect(panel_, &ChatPanel::moderateRequested, this, &ChatWindow::moderate);
+
+	LiveService &live = LiveService::instance();
+	connect(&live, &LiveService::chatModesChanged, this, &ChatWindow::refreshTools);
+	connect(&live, &LiveService::actionFinished, this, [this](const QString &action, bool ok, const QString &key) {
+		if (action == QLatin1String("chatmodes")) {
+			followers_->setEnabled(true);
+			emote_->setEnabled(true);
+			refreshTools(); // back to what Twitch has when it failed
+			say(TK(key), !ok);
+		} else if (action == QLatin1String("moderate")) {
+			say(TK(key), !ok);
+		}
+	});
+	// A deleted line leaves the chat once the bot has done it; when it
+	// doesn't, the bot most likely isn't a moderator in the channel.
+	connect(&live, &LiveService::deleteQueued, this,
+		[this](const QString &id) { deleting_.insert(id, QDateTime::currentMSecsSinceEpoch()); });
+	deleteCheck_.setInterval(3000);
+	connect(&deleteCheck_, &QTimer::timeout, this, [this] {
+		if (deleting_.isEmpty())
+			return;
+		const qint64 now = QDateTime::currentMSecsSinceEpoch();
+		const auto &lines = BluFoxApi::instance().chat().lines();
+		for (auto it = deleting_.begin(); it != deleting_.end();) {
+			bool still = false;
+			for (const ChatLine &l : lines)
+				if (l.platform == ChatPlatform::Twitch && QString::fromStdString(l.id) == it.key())
+					still = !l.deleted;
+			if (!still) {
+				it = deleting_.erase(it);
+			} else if (now - it.value() > 15000) {
+				say(T("ChatWindow.NotModerator"), true);
+				it = deleting_.erase(it);
+			} else {
+				++it;
+			}
+		}
+	});
+	deleteCheck_.start();
 	applyTheme();
+}
+
+void ChatWindow::say(const QString &text, bool problem)
+{
+	if (text.isEmpty())
+		return;
+	status_->setText(text);
+	status_->setProperty("problem", problem);
+	repolish(status_);
+	status_->setAccessibleDescription(text);
+	status_->show();
+	statusTimer_.start(problem ? 9000 : 5000);
+}
+
+void ChatWindow::refreshTools()
+{
+	LiveService &live = LiveService::instance();
+	const BluFoxApi &api = BluFoxApi::instance();
+	const bool signedIn = api.isSignedIn();
+	// Chat modes: only once Twitch said how they are (never a guess).
+	const ChatModes &m = live.chatModes();
+	modes_->setVisible(signedIn && live.supports(LiveFeature::ChatModes) && m.valid);
+	if (m.valid) {
+		if (followers_->isEnabled())
+			followers_->setChecked(m.followersOnly);
+		if (emote_->isEnabled())
+			emote_->setChecked(m.emoteOnly);
+	}
+	panel_->setModeration(signedIn && live.supports(LiveFeature::ChatModerate));
+	// Sending: as the person's own Twitch account. YouTube can't be written
+	// to from BluFox, so the YouTube view says so instead.
+	const bool canSend = signedIn && live.supports(LiveFeature::ChatSend);
+	composer_->setVisible(canSend);
+	const bool youtube = filters_->current() == QLatin1String("youtube");
+	input_->setEnabled(!youtube && !sending_);
+	input_->setPlaceholderText(youtube ? T("ChatWindow.NoYouTube") : T("ChatWindow.SendAsYou"));
+	send_->setEnabled(!youtube && !sending_ && !cleanChatText(input_->text()).isEmpty());
+}
+
+void ChatWindow::send()
+{
+	const QString text = cleanChatText(input_->text());
+	if (text.isEmpty() || sending_)
+		return;
+	sending_ = true;
+	refreshTools();
+	LiveService::instance().sendChat(text, this, [this](bool ok, const QString &key) {
+		sending_ = false;
+		if (ok)
+			input_->clear();
+		else
+			say(TK(key), true);
+		refreshTools();
+		input_->setFocus();
+	});
+}
+
+void ChatWindow::moderate(const QString &messageId, int action, const QString &name)
+{
+	ModAction a = ModAction::Delete;
+	if (action == 1)
+		a = ModAction::Timeout;
+	if (action == 2) {
+		// A ban stays until someone lifts it: ask first.
+		QMessageBox box(QMessageBox::Question, T("ChatWindow.BanTitle").arg(name),
+				T("ChatWindow.BanText").arg(name), QMessageBox::NoButton, this);
+		QPushButton *ban = box.addButton(T("ChatWindow.BanConfirm"), QMessageBox::DestructiveRole);
+		box.addButton(T("Common.Cancel"), QMessageBox::RejectRole);
+		box.exec();
+		if (box.clickedButton() != ban)
+			return;
+		a = ModAction::Ban;
+	}
+	LiveService::instance().moderate(messageId, a);
 }
 
 ChatWindow *ChatWindow::current()
@@ -103,15 +274,24 @@ void ChatWindow::setOnTop(bool on)
 	if (visible)
 		show();
 	pin_->setAccessibleDescription(on ? T("Window.OnTop") : QString());
-	applyTheme();
+	setIconButtonIcon(pin_, QStringLiteral("pin"), onTop_ ? colors_.emberText : colors_.text2);
 }
 
 void ChatWindow::applyTheme()
 {
-	colors_ = appColors();
+	// Our own style sheet sends a palette change too: only a new theme counts.
+	const ThemeColors c = appColors();
+	if (colors_.ember.isValid() && c.background == colors_.background && c.text == colors_.text)
+		return;
+	colors_ = c;
 	setStyleSheet(dockStyleSheet(colors_));
 	setIconButtonIcon(pin_, QStringLiteral("pin"), onTop_ ? colors_.emberText : colors_.text2);
+	setIconButtonIcon(send_, QStringLiteral("send"), colors_.onEmber, 16);
+	const QColor off = colors_.dark ? QColor(0x4a, 0x4f, 0x5e) : colors_.buttonBorder;
+	followers_->setColors(colors_.ember, off, colors_.focus);
+	emote_->setColors(colors_.ember, off, colors_.focus);
 	panel_->applyTheme(colors_);
+	refreshTools();
 }
 
 void ChatWindow::changeEvent(QEvent *e)
@@ -124,8 +304,10 @@ void ChatWindow::changeEvent(QEvent *e)
 void ChatWindow::showEvent(QShowEvent *e)
 {
 	QWidget::showEvent(e);
-	// The chat is asked for while this window is open (dock only, read-only).
+	// The chat is asked for while this window is open (dock only).
 	BluFoxApi::instance().setChatActive(BluFoxApi::instance().isSignedIn());
+	LiveService::instance().refreshChatModes();
+	refreshTools();
 	panel_->refresh();
 }
 
@@ -231,7 +413,7 @@ void MiniBar::setOnTop(bool on)
 	setWindowFlag(Qt::WindowStaysOnTopHint, on);
 	move(at);
 	show();
-	applyTheme();
+	setIconButtonIcon(pin_, QStringLiteral("pin"), on ? colors_.emberText : colors_.text2);
 }
 
 void MiniBar::rebuildScenes()
@@ -295,7 +477,11 @@ void MiniBar::refresh()
 
 void MiniBar::applyTheme()
 {
-	colors_ = appColors();
+	// Our own style sheet sends a palette change too: only a new theme counts.
+	const ThemeColors c = appColors();
+	if (colors_.ember.isValid() && c.background == colors_.background && c.text == colors_.text)
+		return;
+	colors_ = c;
 	setStyleSheet(dockStyleSheet(colors_));
 	fox_->setPixmap(foxMark(18, devicePixelRatioF()));
 	setIconButtonIcon(pin_, QStringLiteral("pin"), pin_->isChecked() ? colors_.emberText : colors_.text2);

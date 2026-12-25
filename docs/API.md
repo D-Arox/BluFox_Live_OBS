@@ -72,6 +72,22 @@ Every call sends `Authorization: Bearer bflo_…`. A `401` on any call means the
 | `POST ads/commercial` | `controls` | `{"length":30…180}` | `{"ok","length","retryAfter"}` | the Run ad action |
 | `POST shoutout` | `controls` | `{"qid":"…"}` (the alert's user) | `{"ok":true}` | "Shout-out" on an event or the raid card |
 | `POST chat/thank` | `chat:send` | `{"qid":"…"}` | `{"ok","messageId","text"}` | "Thank in chat" on an event or the raid card |
+| `GET categories?q=<2–100 characters>` | `channel:read` | nothing | `{"results":[{"id","name","boxArtUrl","viewers"}]}` | typing in the stream info's category search (250 ms after the last key) |
+| `POST channel/info` | `channel:title` | `{"title"?,"categoryId"?,"tags"?,"platforms":["twitch",…]}` (only what changed) | `{"ok","results":{"twitch":"ok"\|code,"youtube":"not_supported",…}}` | "Update on Twitch" in stream info |
+| `GET chat/settings` | `channel:read` | nothing | `{"followersOnly","followersOnlyMinutes","emoteOnly"}` | the chat window opens, a raid card shows, every 10 s while live with Emote-only on the quick actions |
+| `PUT chat/settings` | `chat:moderate` | `{"followersOnly":…}` or `{"emoteOnly":…}` | as GET | the chat window's switches, the raid card's Followers-only, the Emote-only action |
+| `POST chat/send` | `chat:send` | `{"text":"…","platform":"twitch"}` (1–500 characters) | `{"ok","messageId"}` | sending from the chat window |
+| `POST chat/moderate` | `chat:moderate` | `{"platform":"twitch","action":"delete"\|"timeout"\|"ban","messageId":"…","seconds"?:600}` | `202 {"ok":true,"queued":true}` | Delete / Time out / Ban on a chat window line |
+| `POST highlights/discord` | `controls` | `{"moments":[{"kind","at","title"}]}` (1–20) | `{"ok","channelId","messageUrl"}` | "Post highlights to Discord" after the stream |
+| `GET stream/recap` | `channel:read` | nothing | the last stream's numbers (below) | 5 s and 60 s after the stream ends |
+| `GET polls` / `GET giveaway` | `channel:read` | nothing | the running poll / prediction, the running giveaway | every 10 s while live, when Start poll, Prediction or Giveaway is on the quick actions |
+| `POST polls`, `PATCH polls/<id>` | `engage` | `{"title","choices","duration"}`, `{"action":"end"}` | `{"ok","poll"}` | Start poll (again: end it) |
+| `POST predictions`, `PATCH predictions/<id>` | `engage` | `{"title","outcomes","window"}`, `{"action":"lock"\|"resolve"\|"cancel","winningOutcomeId"?}` | `{"ok","prediction"}` | Prediction: start, lock, then pick the winner or cancel |
+| `POST giveaway/start`, `giveaway/draw`, `giveaway/end` | `engage` | `{"prize","keyword","minutes","winners","who"}`, `{"count"}`, nothing | `202 {"ok":true,"queued":true}` | Giveaway: start, then draw or end |
+| `POST overlays/<id>/goal/add` | `engage` | `{"amount":1}` | `{"ok","goal":{"current","target"}}` | Goal +1 |
+| `POST songs/skip` | `engage` | nothing | `{"ok","nowPlaying"}` | Skip song |
+| `PUT shield` | `controls` | `{"active":true\|false}` | `{"active","lastActivatedAt"}` | Shield mode |
+| `POST raid` / `DELETE raid` | `controls` | `{"login":"…"}` / nothing | `{"ok":true}` | Raid (again within 90 s: cancel) |
 | `POST speedtest/start` | – | no body | `200 {"testId","maxSeconds","maxBytes","chunkBytes","ceilingKbps"}` | the setup's internet check, when you start it |
 | `POST speedtest/<testId>/chunk?step=<n>` | – | random test data (`application/octet-stream`) | `200 {"bytes","ms"}` | during that check only |
 | `POST speedtest/<testId>/finish` | – | no body | `200 {"steps":[{"step","kbps",…}],"totalBytes"}` | at its end |
@@ -82,8 +98,9 @@ Every call sends `Authorization: Bearer bflo_…`. A `401` on any call means the
 when BluFox sends them, `category.{id,name,boxArtUrl}` and `tags[]`. The box art (Twitch's `box_art_url` template) is
 loaded like the profile picture: only from `https://static-cdn.jtvnw.net/…`, without the token, PNG or JPEG, at most
 512 KiB. It is kept in memory and as a PNG under the plugin's settings folder (`boxart/`, named by a hash of its link).
-`null` means unknown and is shown as "—", never as 0. `lastRaid.from` is `null` for now, so the dock shows
-"Raid (38 viewers)". Buttons whose `can.*` is `false` are hidden or disabled.
+`null` means unknown and is shown as "—", never as 0. `lastRaid.from` is the raiding channel's login when BluFox's
+raid history has the raid, otherwise `null` and the dock shows "Raid (38 viewers)". Buttons whose `can.*` is `false`
+are hidden or disabled.
 
 `channel.profileImageUrl` is loaded only when it is `https://static-cdn.jtvnw.net/…` (port 443), through a separate
 image allowlist that contains only that host: a plain GET with `Accept: image/png, image/jpeg`, **without** the
@@ -95,7 +112,7 @@ image allowlist that contains only that host: a plain GET with `Accept: image/pn
 
 The contract is BluFox's (`packages/shared/src/live-alert-queue.ts`). The plugin reads `rev`, `serverNow`, `paused`,
 `brb`, `obsOpen`, `now`, `next[]`, `waiting` and `played[]`; of each entry `qid`, `eventId`, `kind`, `platform`,
-`user.{login,name}`, `label`, `detail.{tier,months,viewers,bits,amount,amountText,reward,game}`, `message`,
+`user.{login,name}`, `label`, `detail.{tier,months,viewers,bits,amount,amountText,reward,game,raidsBefore,lastRaidAt}`, `message`,
 `durationMs`, `enqueuedAt`, `startedAt`, `endedAt`, `etaMs`, `test`, `replay`. Strings are length-capped, at most 60
 entries per list are kept, and nothing of it is written to disk or the log. The progress of what is playing is
 corrected for the clock difference with `serverNow`. `403 {"error":"insufficient_scope"}` (a connection made before
@@ -103,9 +120,38 @@ the queue existed) shows "Connect BluFox again" and stops polling; other `403`s 
 `429` and `5xx` are retried, slower each time. Errors of the action routes are shown in plain language as below
 (`409 no_alerts`, `409 chat_connect`, `409 missing_scope` included).
 
-Routes the dock would use but BluFox doesn't have yet (category search, title/category/tags on every platform,
-chat settings, sending and moderating chat, posting highlights, polls and the other quick actions) are not called:
-the dock hides what they would do.
+### Dock routes (stream info, chat window, quick actions, after the stream)
+
+The bodies are built and the answers read in [`src/net/dock_routes.cpp`](../src/net/dock_routes.cpp) (unit tested in
+`tests/test_dock_routes.cpp`): texts are cut to Twitch's and BluFox's limits before sending (title 140, tags 10 of 25
+letters and digits, chat 500, poll title 60 with 2–5 choices of 25, prediction title 45 with 2–10 outcomes, giveaway
+prize 80 and keyword 50, highlight titles 140), ids are checked, and answers are read strictly.
+
+- **Stream info.** The category search's `boxArtUrl` is kept only when it is Twitch's `{width}x{height}` template on
+  `https://static-cdn.jtvnw.net/`; `viewers` is shown only when it isn't `null` (BluFox sends `null` today). "Update on
+  Twitch" sends only what changed and the platforms that can take it: Twitch, plus YouTube or Kick if BluFox ever
+  answers anything but `not_supported` for them. Today it answers `not_supported` for both, so the dock shows them as
+  "not possible" (never as a switch) and says to change them on the platform. After the answer it asks `GET channel`
+  again, so the header shows the new title, category and box art.
+- **Chat window.** Sending is as the person's own Twitch account (`409 chat_connect` until they allow it on the Live
+  page). YouTube can't be written to from BluFox, so the YouTube view says so instead of offering a box. Delete,
+  time out (10 minutes) and ban are done by the BluFox bot (`202`); the window says it works when the bot is a
+  moderator, and when a deleted line is still there 15 seconds later it asks to make the bot a moderator. `409
+  chat_off`, `400 self` and `404 not_found` are said in plain words. The switches show Twitch's chat modes only once
+  `GET chat/settings` answered; `409 missing_scope` asks to connect Twitch again on the BluFox website.
+- **Raid card.** `detail.raidsBefore` / `detail.lastRaidAt` give "Raided you once before, in October." The raider's game
+  gets its box art from the category search, found by its name. Followers-only shows and switches Twitch's mode.
+- **After the stream.** `GET stream/recap` replaces the dock's own count when its `startedAt` is within ten minutes of
+  the stream the dock saw; `tips: null` hides the tips tile instead of showing 0. "Post highlights to Discord" sends
+  the markers, clips and raids of the stream; `409 no_discord`, `409 no_channel` and `discord` are said in plain words.
+- **Quick actions.** Start poll, Prediction and Giveaway start with the settings made in Edit quick actions (without
+  them, the editor opens on that action); pressed again they end the poll, lock the prediction and then offer its
+  outcomes, or offer to draw or end the giveaway. Skip song answers `409 songs_off` while song requests are off on
+  BluFox: the dock says so and stops offering it. Goal +1 adds to the goal overlay picked in the editor (the list comes
+  from `GET layout`; only ids and names are kept, never the overlay links).
+- **Scopes.** `chat:moderate` and `engage` are newer than many connections. Such a connection gets `403
+  insufficient_scope` on those routes only: the dock then says "Connect BluFox again to use this" for that action, and
+  everything else keeps working.
 
 ### `GET chat?after=<cursor>`: the dock's chat
 

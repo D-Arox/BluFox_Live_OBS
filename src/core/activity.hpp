@@ -36,6 +36,10 @@ struct QueueEntry {
 	std::string amountText; // "€5.00"
 	std::string reward;
 	std::string game; // the raider's category
+	// Real Twitch raids: how often this channel raided before (BluFox's raid
+	// history, the raid itself not counted) and when last; -1 / 0 unknown.
+	int raidsBefore = -1;
+	int64_t lastRaidAt = 0;
 	std::string message;
 	int64_t durationMs = 0;
 	int64_t enqueuedAt = 0;
@@ -87,9 +91,11 @@ public:
 	// Events counted once (by event id), tests and replays never.
 	void event(const QueueEntry &e);
 	void marker(int64_t positionSeconds, const std::string &label);
+	// A clip made while live, at nowMs.
+	void clip(int64_t nowMs, const std::string &label);
 
 	struct Moment {
-		std::string kind; // "marker", "raid"
+		std::string kind; // "marker", "clip", "raid"
 		std::string title;
 		std::string detail;
 		int64_t positionSeconds = 0;
@@ -106,6 +112,8 @@ public:
 	int bits() const { return bits_; }
 	int tips() const { return tips_; }
 	const std::vector<Moment> &moments() const { return moments_; }
+	// When a moment happened (ms epoch), for posting highlights.
+	int64_t momentAt(const Moment &m) const { return startedAt_ + m.positionSeconds * 1000; }
 
 private:
 	int64_t startedAt_ = 0;
