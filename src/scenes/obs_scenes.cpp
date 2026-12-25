@@ -2,6 +2,7 @@
 #include "obs_scenes.hpp"
 
 #include "../core/scene_ownership.hpp"
+#include "../core/scene_transform.hpp"
 #include "../ui/i18n.hpp"
 
 #include <obs-frontend-api.h>
@@ -13,6 +14,7 @@
 #include <algorithm>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -21,11 +23,20 @@ namespace blufox {
 namespace {
 
 // Private settings the builder writes (inside OBS's scene collection only).
-constexpr const char *kItemKey = "blufox.key";            // scene item: the plan's part key
-constexpr const char *kItemTransform = "blufox.t";        // scene item: the transform it set
-constexpr const char *kSceneTemplate = "blufox.template"; // scene: the template id
-constexpr const char *kSceneMade = "blufox.made";         // scene: keys of items it made
-constexpr const char *kSourceRole = "blufox.role";        // source: what it is ("camera", "overlay:<id>")
+constexpr const char *kItemKey = "blufox.key";                // scene item: the plan's part key
+constexpr const char *kItemTransform = "blufox.t";            // scene item: the transform it set
+constexpr const char *kSceneTemplate = "blufox.template";     // scene: the template id
+constexpr const char *kSceneMade = "blufox.made";             // scene: keys of items it made
+constexpr const char *kSourceRole = "blufox.role";            // source: what it is ("camera", "overlay:<id>@<scene>")
+constexpr const char *kSceneTransition = "blufox.transition"; // scene: the transition override it set ("<name>|<ms>")
+
+// scene_transform.hpp speaks OBS's numbers without OBS's headers
+static_assert(kObsAlignLeft == OBS_ALIGN_LEFT && kObsAlignTop == OBS_ALIGN_TOP && kObsAlignCenter == OBS_ALIGN_CENTER &&
+		      kObsAlignRight == OBS_ALIGN_RIGHT && kObsAlignBottom == OBS_ALIGN_BOTTOM,
+	      "OBS alignment flags");
+static_assert(kObsBoundsStretch == OBS_BOUNDS_STRETCH && kObsBoundsScaleInner == OBS_BOUNDS_SCALE_INNER &&
+		      kObsBoundsMaxOnly == OBS_BOUNDS_MAX_ONLY,
+	      "OBS bounds types");
 
 constexpr const char *kBrowserId = "browser_source";
 
@@ -237,36 +248,13 @@ void setOwnedTransform(obs_sceneitem_t *item, const std::string &key, const Item
 	obs_data_set_string(d, kItemTransform, encodeTransform(readTransform(item)).c_str());
 }
 
-ItemTransform targetTransform(const PlannedPart &part, uint32_t cw, uint32_t ch)
+// Where the builder puts a part (scene_transform.hpp). 'src': the item's
+// source, whose size a camera box crops to.
+ItemTransform targetTransform(const PlannedPart &part, uint32_t cw, uint32_t ch, obs_source_t *src = nullptr)
 {
-	const double sx = double(cw) / kRefWidth;
-	const double sy = double(ch) / kRefHeight;
-	ItemTransform t;
-	t.alignment = OBS_ALIGN_LEFT | OBS_ALIGN_TOP;
-	t.posX = float(part.rect.x * sx);
-	t.posY = float(part.rect.y * sy);
-	t.rot = 0.0f;
-	t.scaleX = 1.0f;
-	t.scaleY = 1.0f;
-	switch (part.fit) {
-	case Fit::Stretch:
-		t.boundsType = OBS_BOUNDS_STRETCH;
-		break;
-	case Fit::Contain:
-		t.boundsType = OBS_BOUNDS_SCALE_INNER;
-		break;
-	case Fit::Shrink:
-		t.boundsType = OBS_BOUNDS_MAX_ONLY;
-		break;
-	}
-	t.boundsAlignment = OBS_ALIGN_CENTER;
-	t.boundsX = float(part.rect.w * sx);
-	t.boundsY = float(part.rect.h * sy);
-	t.cropLeft = part.crop.left;
-	t.cropTop = part.crop.top;
-	t.cropRight = part.crop.right;
-	t.cropBottom = part.crop.bottom;
-	return t;
+	const double sw = src ? double(obs_source_get_width(src)) : 0.0;
+	const double sh = src ? double(obs_source_get_height(src)) : 0.0;
+	return partTransform(part, double(cw), double(ch), sw, sh);
 }
 
 // 0xRRGGBB -> OBS's 0xAABBGGRR
@@ -373,9 +361,148 @@ QString roleOf(const PlannedPart &part, SceneTemplate tpl)
 	case PartRole::Camera:
 		return QStringLiteral("camera");
 	case PartRole::Overlay:
+		// one page per scene: its link draws the box where that scene puts it
+		if (!part.sceneId.empty())
+			return QStringLiteral("overlay:%1@%2")
+				.arg(QString::fromStdString(part.overlayId), QString::fromStdString(part.sceneId));
 		return QStringLiteral("overlay:%1").arg(QString::fromStdString(part.overlayId));
+	case PartRole::Layers:
+		return QStringLiteral("layers@%1").arg(QString::fromStdString(part.sceneId));
 	}
 	return QString();
+}
+
+// The link a page part shows: its scene's page (with ?scene=), the layers
+// page, or the overlay's plain link. Empty: none (the part is left out).
+QString pageUrl(const PlannedPart &part, const Layout &layout)
+{
+	if (part.role == PartRole::Layers) {
+		for (const LayoutScene &s : layout.scenes)
+			if (s.id.toStdString() == part.sceneId)
+				return s.layersUrl;
+		return QString();
+	}
+	if (part.role != PartRole::Overlay)
+		return QString();
+	if (!part.sceneId.empty())
+		return sceneItemUrl(layout, QString::fromStdString(part.sceneId),
+				    QString::fromStdString(part.overlayId));
+	const LayoutOverlay *o = findOverlay(layout, QString::fromStdString(part.overlayId));
+	return o ? o->url : QString();
+}
+
+// What a page part is called in OBS's source list: "BluFox Chat · Gameplay".
+QString pageName(const PlannedPart &part, const Layout &layout)
+{
+	QString scene;
+	for (const LayoutScene &s : layout.scenes)
+		if (s.id.toStdString() == part.sceneId) {
+			const auto tpl = parseTemplateId(s.templateId.toStdString());
+			scene = tpl ? T(QString::fromStdString(templateNameKey(*tpl))) : s.name;
+		}
+	if (part.role == PartRole::Layers)
+		return T("Scenes.Source.Layers").arg(scene);
+	const LayoutOverlay *o = findOverlay(layout, QString::fromStdString(part.overlayId));
+	const QString what = part.overlay == OverlayKind::Other && o && !o->name.isEmpty()
+				     ? o->name
+				     : T(overlayKindKey(part.overlay));
+	const QString name = T("Scenes.Source.Overlay").arg(what);
+	return scene.isEmpty() ? name : T("Scenes.Source.In").arg(name, scene);
+}
+
+// The browser source of a page part: the builder's one with this role (its
+// link brought up to date), or a new one when 'create'. A new reference, or null.
+obs_source_t *pageSource(const PlannedPart &part, const Layout &layout, bool create, bool *made = nullptr)
+{
+	const QString url = pageUrl(part, layout);
+	const QString role = roleOf(part, SceneTemplate::Gameplay);
+	if (obs_source_t *existing = findRole(role)) {
+		OBSDataAutoRelease cur = obs_source_get_settings(existing);
+		if (!url.isEmpty() && QString::fromUtf8(obs_data_get_string(cur, "url")) != url) {
+			OBSDataAutoRelease st = obs_data_create();
+			obs_data_set_string(st, "url", url.toUtf8().constData());
+			obs_source_update(existing, st);
+		}
+		return existing;
+	}
+	if (!create || url.isEmpty() || !hasInputType(kBrowserId))
+		return nullptr;
+	OBSDataAutoRelease st = obs_data_create();
+	obs_data_set_string(st, "url", url.toUtf8().constData());
+	obs_data_set_int(st, "width", 1920);
+	obs_data_set_int(st, "height", 1080);
+	// alert and layer sounds in OBS's mixer, so they are on the stream and have a fader
+	obs_data_set_bool(st, "reroute_audio", part.role == PartRole::Layers || part.overlay == OverlayKind::Alerts);
+	obs_source_t *src =
+		obs_source_create(kBrowserId, freeName(pageName(part, layout)).toUtf8().constData(), st, nullptr);
+	if (!src)
+		return nullptr;
+	setPrivateString(src, kSourceRole, role);
+	if (made)
+		*made = true;
+	return src;
+}
+
+// A scene's transition override (OBS's own: the scene's "transition" and
+// "transition_duration"), set to BluFox's unless the streamer set their own
+// in OBS since. Returns true when it is (or would be) changed.
+bool sceneTransition(obs_source_t *scene, const LayoutScene *ls, bool dryRun)
+{
+	if (!ls || ls->transitionKind.isEmpty())
+		return false;
+	const char *wantedId = ls->transitionKind == QLatin1String("fade") ? "fade_transition" : "cut_transition";
+	QString name;
+	obs_frontend_source_list transitions = {};
+	obs_frontend_get_transitions(&transitions);
+	for (size_t i = 0; i < transitions.sources.num; ++i) {
+		obs_source_t *t = transitions.sources.array[i];
+		if (std::strcmp(obs_source_get_unversioned_id(t), wantedId) == 0) {
+			name = QString::fromUtf8(obs_source_get_name(t));
+			break;
+		}
+	}
+	obs_frontend_source_list_free(&transitions);
+	if (name.isEmpty())
+		return false;
+	const int ms = ls->transitionKind == QLatin1String("fade") ? ls->transitionMs : 0;
+	OBSDataAutoRelease d = obs_source_get_private_settings(scene);
+	if (!d)
+		return false;
+	const QString current = QString::fromUtf8(obs_data_get_string(d, "transition"));
+	const QString record = QStringLiteral("%1|%2").arg(current).arg(obs_data_get_int(d, "transition_duration"));
+	const QString mine = QString::fromUtf8(obs_data_get_string(d, kSceneTransition));
+	// the streamer's own override (one the builder did not set) stays
+	if (!current.isEmpty() && record != mine)
+		return false;
+	const QString want = QStringLiteral("%1|%2").arg(name).arg(ms);
+	if (record == want && current == name)
+		return false;
+	if (!dryRun) {
+		obs_data_set_string(d, "transition", name.toUtf8().constData());
+		obs_data_set_int(d, "transition_duration", ms);
+		obs_data_set_string(d, kSceneTransition, want.toUtf8().constData());
+	}
+	return true;
+}
+
+// Is this item key a part the builder may take out when no plan has it?
+bool removableKey(const std::string &key)
+{
+	return key.rfind("overlay:", 0) == 0 || key == "layers" || key.rfind("camera:", 0) == 0;
+}
+
+// The overlay kind an item key stands for in the report ("overlay:chat" from
+// older builds, "overlay:<id>" now), or nothing (layers, cameras).
+std::optional<OverlayKind> keyKind(const std::string &key, const Layout &layout)
+{
+	if (key.rfind("overlay:", 0) != 0)
+		return std::nullopt;
+	const std::string rest = key.substr(8);
+	if (const auto k = parseOverlayKind(rest))
+		return k;
+	if (const LayoutOverlay *o = findOverlay(layout, QString::fromStdString(rest)))
+		return o->kind;
+	return OverlayKind::Other;
 }
 
 QStringList sceneMade(obs_source_t *scene)
@@ -473,6 +600,10 @@ PlanInput planInput(const BuildChoices &c, const Layout &layout)
 		in.game = GameMode::None;
 	if (hasInputType(kBrowserId))
 		in.overlays = planOverlays(layout);
+	// the scenes as BluFox's Studio arranged them
+	for (const LayoutScene &s : layout.scenes)
+		if (const auto sc = sceneLayoutIn(s))
+			in.scenes.push_back(*sc);
 	return in;
 }
 
@@ -565,14 +696,10 @@ obs_source_t *SceneWriter::sharedSource(const PlannedPart &part, SceneTemplate t
 			obs_data_set_string(s, p.cameraProp, choices_.camera.toUtf8().constData());
 			update = true;
 		}
-		if (part.role == PartRole::Overlay) {
-			if (const LayoutOverlay *o = findOverlay(layout_, QString::fromStdString(part.overlayId))) {
-				OBSDataAutoRelease cur = obs_source_get_settings(existing);
-				if (!o->url.isEmpty() && QString::fromUtf8(obs_data_get_string(cur, "url")) != o->url) {
-					obs_data_set_string(s, "url", o->url.toUtf8().constData());
-					update = true;
-				}
-			}
+		if (part.role == PartRole::Overlay || part.role == PartRole::Layers) {
+			// brings its link up to date
+			obs_source_release(existing);
+			return pageSource(part, layout_, false);
 		}
 		if (update)
 			obs_source_update(existing, s);
@@ -626,18 +753,13 @@ obs_source_t *SceneWriter::sharedSource(const PlannedPart &part, SceneTemplate t
 		name = T("Scenes.Source.Camera");
 		obs_data_set_string(s, p.cameraProp, choices_.camera.toUtf8().constData());
 		break;
-	case PartRole::Overlay: {
-		const LayoutOverlay *o = findOverlay(layout_, QString::fromStdString(part.overlayId));
-		if (!o || o->url.isEmpty() || !hasInputType(kBrowserId))
-			return nullptr;
-		id = kBrowserId;
-		name = T("Scenes.Source.Overlay").arg(T(overlayKindKey(part.overlay)));
-		obs_data_set_string(s, "url", o->url.toUtf8().constData());
-		obs_data_set_int(s, "width", 1920);
-		obs_data_set_int(s, "height", 1080);
-		// alert sounds in OBS's mixer, so they are on the stream and have a fader
-		obs_data_set_bool(s, "reroute_audio", part.overlay == OverlayKind::Alerts);
-		break;
+	case PartRole::Overlay:
+	case PartRole::Layers: {
+		bool made = false;
+		obs_source_t *page = pageSource(part, layout_, true, &made);
+		if (page && made)
+			made_.push_back(obs_source_get_ref(page));
+		return page;
 	}
 	}
 	if (!id)
@@ -652,7 +774,8 @@ obs_source_t *SceneWriter::sharedSource(const PlannedPart &part, SceneTemplate t
 
 void SceneWriter::place(obs_sceneitem_t *item, const PlannedPart &part)
 {
-	setOwnedTransform(item, part.key, targetTransform(part, canvasW_, canvasH_));
+	setOwnedTransform(item, part.key, targetTransform(part, canvasW_, canvasH_, obs_sceneitem_get_source(item)));
+	obs_sceneitem_set_visible(item, !part.hidden);
 }
 
 bool SceneWriter::writeScene(int index)
@@ -723,6 +846,20 @@ bool SceneWriter::writeScene(int index)
 			break;
 		}
 	}
+	// the builder's pages no scene has any more (an older build's "overlay:chat" too)
+	std::set<std::string> planned;
+	for (const PlannedPart &part : sp.parts)
+		planned.insert(part.key);
+	for (const auto &[key, item] : itemsOf(scene).byKey) {
+		if (planned.count(key) || !removableKey(key))
+			continue;
+		if (!decodeTransform(itemString(item, kItemTransform).toStdString()) &&
+		    !made.contains(QString::fromStdString(key)))
+			continue;
+		obs_sceneitem_remove(item);
+		made.removeAll(QString::fromStdString(key));
+	}
+	sceneTransition(sceneSource, findScene(layout_, sp.tpl), false);
 	made.removeDuplicates();
 	setSceneMade(sceneSource, made);
 	obs_source_release(sceneSource);
@@ -844,6 +981,9 @@ ScenePlan planFor(SceneTemplate tpl, const Layout &layout)
 		obs_source_release(game);
 	if (hasInputType(kBrowserId))
 		in.overlays = planOverlays(layout);
+	if (const LayoutScene *s = findScene(layout, tpl))
+		if (const auto sc = sceneLayoutIn(*s))
+			in.scenes.push_back(*sc);
 	PlanResult r = planScenes(in);
 	return r.scenes.empty() ? ScenePlan() : r.scenes.front();
 }
@@ -852,18 +992,38 @@ ScenePlan planFor(SceneTemplate tpl, const Layout &layout)
 
 int refreshOverlayLinks(const Layout &layout)
 {
+	// every page the builder made: "overlay:<id>" (plain link), "overlay:<id>@<scene>", "layers@<scene>"
+	struct Pages {
+		std::vector<std::pair<obs_source_t *, QString>> list; // new refs
+	} pages;
+	obs_enum_sources(
+		[](void *param, obs_source_t *source) {
+			const QString role = privateString(source, kSourceRole);
+			if (role.startsWith(QLatin1String("overlay:")) || role.startsWith(QLatin1String("layers@")))
+				static_cast<Pages *>(param)->list.emplace_back(obs_source_get_ref(source), role);
+			return true;
+		},
+		&pages);
 	int changed = 0;
-	for (const LayoutOverlay &o : layout.overlays) {
-		if (o.url.isEmpty())
-			continue;
-		obs_source_t *src = findRole(QStringLiteral("overlay:%1").arg(o.id));
-		if (!src)
-			continue;
+	for (auto &[src, role] : pages.list) {
+		PlannedPart part;
+		if (role.startsWith(QLatin1String("layers@"))) {
+			part.role = PartRole::Layers;
+			part.sceneId = role.mid(7).toStdString();
+		} else {
+			part.role = PartRole::Overlay;
+			const QString rest = role.mid(8);
+			const int at = rest.indexOf(QLatin1Char('@'));
+			part.overlayId = (at < 0 ? rest : rest.left(at)).toStdString();
+			if (at >= 0)
+				part.sceneId = rest.mid(at + 1).toStdString();
+		}
+		const QString url = pageUrl(part, layout);
 		OBSDataAutoRelease cur = obs_source_get_settings(src);
-		if (QString::fromUtf8(obs_data_get_string(cur, "url")) != o.url) {
-			OBSDataAutoRelease s = obs_data_create();
-			obs_data_set_string(s, "url", o.url.toUtf8().constData());
-			obs_source_update(src, s);
+		if (!url.isEmpty() && QString::fromUtf8(obs_data_get_string(cur, "url")) != url) {
+			OBSDataAutoRelease st = obs_data_create();
+			obs_data_set_string(st, "url", url.toUtf8().constData());
+			obs_source_update(src, st);
 			++changed;
 		}
 		obs_source_release(src);
@@ -875,6 +1035,7 @@ ApplyReport applyLayout(const Layout &layout, bool dryRun)
 {
 	ApplyReport report;
 	std::set<OverlayKind> added, removed;
+	QStringList addedOther;
 	uint32_t cw = 1920, ch = 1080;
 	canvasSize(cw, ch);
 	obs_frontend_source_list list = {};
@@ -895,12 +1056,13 @@ ApplyReport applyLayout(const Layout &layout, bool dryRun)
 			auto found = items.byKey.find(part.key);
 			st.exists = found != items.byKey.end();
 			st.madeBefore = made.contains(QString::fromStdString(part.key));
-			obs_source_t *wanted = part.role == PartRole::Overlay
-						       ? findRole(QStringLiteral("overlay:%1")
-									  .arg(QString::fromStdString(part.overlayId)))
-						       : nullptr;
-			const bool otherOverlay = st.exists && part.role == PartRole::Overlay &&
-						  obs_sceneitem_get_source(found->second) != wanted;
+			const bool page = part.role == PartRole::Overlay || part.role == PartRole::Layers;
+			// the source this part shows (pages: the builder's page of this role; cameras: the builder's camera)
+			obs_source_t *wanted = page                            ? findRole(roleOf(part, tpl))
+					       : part.role == PartRole::Camera ? findRole(QStringLiteral("camera"))
+									       : nullptr;
+			const bool otherSource = st.exists && (page || part.role == PartRole::Camera) &&
+						 obs_sceneitem_get_source(found->second) != wanted;
 			if (st.exists) {
 				st.current = readTransform(found->second);
 				st.recorded = decodeTransform(itemString(found->second, kItemTransform).toStdString());
@@ -910,51 +1072,43 @@ ApplyReport applyLayout(const Layout &layout, bool dryRun)
 				++sceneReport.overlays;
 			if (action == ItemAction::KeepMoved)
 				++report.keptMoved;
-			if (action == ItemAction::Update && !otherOverlay &&
-			    !sameTransform(st.current, targetTransform(part, cw, ch))) {
+			const ItemTransform target = targetTransform(part, cw, ch,
+								     wanted ? wanted
+								     : st.exists
+									     ? obs_sceneitem_get_source(found->second)
+									     : nullptr);
+			const bool visibilityChanges = st.exists && action == ItemAction::Update &&
+						       obs_sceneitem_visible(found->second) == part.hidden;
+			if (action == ItemAction::Update && !otherSource &&
+			    (!sameTransform(st.current, target) || visibilityChanges)) {
 				++report.repositioned;
 				++sceneReport.changes;
 			}
-			if (part.role == PartRole::Overlay &&
-			    (action == ItemAction::Create || (otherOverlay && action != ItemAction::NotOurs))) {
-				added.insert(part.overlay);
+			const bool adds =
+				action == ItemAction::Create ||
+				(otherSource && action != ItemAction::NotOurs && action != ItemAction::KeepRemoved);
+			if (adds && (page || part.role == PartRole::Camera)) {
+				if (part.role == PartRole::Overlay)
+					added.insert(part.overlay);
+				else
+					addedOther << QString::fromLatin1(part.role == PartRole::Layers
+										  ? "Scenes.Part.layers"
+										  : "Scenes.Part.camera");
 				++sceneReport.changes;
 			}
-			if (!dryRun && part.role == PartRole::Overlay &&
-			    (action == ItemAction::Create || action == ItemAction::Update ||
-			     (otherOverlay && action == ItemAction::KeepMoved))) {
-				// The overlay page of that kind (made once, shared by the scenes).
-				obs_source_t *src = wanted ? obs_source_get_ref(wanted) : nullptr;
-				if (!src) {
-					const LayoutOverlay *o =
-						findOverlay(layout, QString::fromStdString(part.overlayId));
-					if (o && !o->url.isEmpty() && hasInputType(kBrowserId)) {
-						OBSDataAutoRelease s = obs_data_create();
-						obs_data_set_string(s, "url", o->url.toUtf8().constData());
-						obs_data_set_int(s, "width", 1920);
-						obs_data_set_int(s, "height", 1080);
-						obs_data_set_bool(s, "reroute_audio",
-								  part.overlay == OverlayKind::Alerts);
-						const QString name = freeName(
-							T("Scenes.Source.Overlay").arg(T(overlayKindKey(part.overlay))));
-						src = obs_source_create(kBrowserId, name.toUtf8().constData(), s,
-									nullptr);
-						if (src)
-							setPrivateString(src, kSourceRole,
-									 QStringLiteral("overlay:%1").arg(o->id));
-					}
-				}
+			if (!dryRun && adds && (page || part.role == PartRole::Camera)) {
+				obs_source_t *src = wanted ? obs_source_get_ref(wanted)
+						    : page ? pageSource(part, layout, true)
+							   : nullptr;
 				if (src) {
-					ItemTransform t = targetTransform(part, cw, ch);
-					if (otherOverlay) {
+					ItemTransform t = targetTransform(part, cw, ch, src);
+					if (otherSource) {
 						// keep where the old one was if the streamer moved it
 						if (action == ItemAction::KeepMoved)
 							t = st.current;
 						obs_sceneitem_remove(found->second);
 					}
-					if (action == ItemAction::Update && !otherOverlay) {
-						setOwnedTransform(found->second, part.key, t);
-					} else if (obs_sceneitem_t *item = obs_scene_add(scene, src)) {
+					if (obs_sceneitem_t *item = obs_scene_add(scene, src)) {
 						if (action == ItemAction::KeepMoved) {
 							// the streamer's position, still theirs (no record)
 							applyTransform(item, t);
@@ -963,33 +1117,42 @@ ApplyReport applyLayout(const Layout &layout, bool dryRun)
 						} else {
 							setOwnedTransform(item, part.key, t);
 						}
+						obs_sceneitem_set_visible(item, !part.hidden);
 					}
 					made << QString::fromStdString(part.key);
 					obs_source_release(src);
 				}
 			} else if (!dryRun && action == ItemAction::Update) {
-				setOwnedTransform(found->second, part.key, targetTransform(part, cw, ch));
+				if (page) {
+					// its link up to date
+					if (obs_source_t *src = pageSource(part, layout, false))
+						obs_source_release(src);
+				}
+				setOwnedTransform(found->second, part.key, target);
+				obs_sceneitem_set_visible(found->second, !part.hidden);
 			}
 			if (wanted)
 				obs_source_release(wanted);
 		}
-		// Overlays no longer in the layout (deleted or switched off in BluFox):
-		// their page shows nothing, so the builder's item goes.
+		// Pages no longer in the layout (deleted or switched off in BluFox, taken out of
+		// the scene in the Studio, or an older build's page of a kind): the builder's item goes.
 		for (const auto &[key, item] : items.byKey) {
-			if (planned.count(key) || key.rfind("overlay:", 0) != 0)
-				continue;
-			const auto kind = parseOverlayKind(key.substr(8));
-			if (!kind)
+			if (planned.count(key) || !removableKey(key))
 				continue;
 			if (!decodeTransform(itemString(item, kItemTransform).toStdString()) &&
 			    !made.contains(QString::fromStdString(key)))
 				continue;
-			removed.insert(*kind);
+			if (const auto kind = keyKind(key, layout))
+				removed.insert(*kind);
 			++sceneReport.changes;
 			if (!dryRun) {
 				obs_sceneitem_remove(item);
 				made.removeAll(QString::fromStdString(key));
 			}
+		}
+		if (sceneTransition(sceneSource, findScene(layout, tpl), dryRun)) {
+			++report.transitions;
+			++sceneReport.changes;
 		}
 		if (!dryRun) {
 			made.removeDuplicates();
@@ -1006,6 +1169,8 @@ ApplyReport applyLayout(const Layout &layout, bool dryRun)
 	for (OverlayKind k : removed)
 		if (!added.count(k))
 			report.removed << overlayKindKey(k);
+	addedOther.removeDuplicates();
+	report.added << addedOther;
 	if (!dryRun)
 		obs_frontend_save();
 	return report;
@@ -1116,7 +1281,7 @@ obs_source_t *PreviewKit::scene(const ScenePlan &plan, const BuildChoices &choic
 	QStringList keyParts{QString::fromLatin1(templateId(plan.tpl)), choices.camera,
 			     QString::number(int(choices.game.mode)), choices.game.window};
 	for (const PlannedPart &part : plan.parts)
-		keyParts << QString::fromStdString(part.key + "=" + part.overlayId);
+		keyParts << QString::fromStdString(part.key + "=" + part.overlayId + "@" + part.sceneId);
 	const QString key = keyParts.join(QLatin1Char('\x1f'));
 	if (scene_ && key == sceneKey_) {
 		showOnly(scene_);
@@ -1213,13 +1378,14 @@ obs_source_t *PreviewKit::scene(const ScenePlan &plan, const BuildChoices &choic
 			}
 #endif
 			break;
-		case PartRole::Overlay: {
-			const QString k = QStringLiteral("overlay:") + QString::fromStdString(part.overlayId);
+		case PartRole::Overlay:
+		case PartRole::Layers: {
+			const QString k = roleOf(part, plan.tpl);
 			src = find(k);
-			const LayoutOverlay *o = findOverlay(layout, QString::fromStdString(part.overlayId));
-			if (!src && o && !o->url.isEmpty() && hasInputType(kBrowserId)) {
+			const QString url = pageUrl(part, layout);
+			if (!src && !url.isEmpty() && hasInputType(kBrowserId)) {
 				OBSDataAutoRelease s = obs_data_create();
-				obs_data_set_string(s, "url", o->url.toUtf8().constData());
+				obs_data_set_string(s, "url", url.toUtf8().constData());
 				obs_data_set_int(s, "width", 1920);
 				obs_data_set_int(s, "height", 1080);
 				src = keep(obs_source_create_private(kBrowserId, "BluFox preview overlay", s), k);
@@ -1229,8 +1395,10 @@ obs_source_t *PreviewKit::scene(const ScenePlan &plan, const BuildChoices &choic
 		}
 		if (!src)
 			continue;
-		if (obs_sceneitem_t *item = obs_scene_add(obs_scene_from_source(scene_), src))
-			applyTransform(item, targetTransform(part, cw, ch));
+		if (obs_sceneitem_t *item = obs_scene_add(obs_scene_from_source(scene_), src)) {
+			applyTransform(item, targetTransform(part, cw, ch, src));
+			obs_sceneitem_set_visible(item, !part.hidden);
+		}
 	}
 	showOnly(scene_);
 	return scene_;

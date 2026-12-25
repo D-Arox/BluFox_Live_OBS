@@ -65,36 +65,4 @@ VerticalScenePlan planVerticalScene(const VerticalSceneIn &in, const std::vector
 	return plan;
 }
 
-Crop coverCrop(double sw, double sh, const Rect &box, bool hasCrop, const CropPercent &crop)
-{
-	Crop out;
-	if (sw <= 0 || sh <= 0 || box.empty())
-		return out;
-	double left, top, w, h;
-	if (hasCrop) {
-		w = std::clamp(crop.w, 1.0, 100.0) / 100.0 * sw;
-		h = std::clamp(crop.h, 1.0, 100.0) / 100.0 * sh;
-		left = std::clamp(crop.x, 0.0, 100.0) / 100.0 * sw;
-		top = std::clamp(crop.y, 0.0, 100.0) / 100.0 * sh;
-		left = std::min(left, sw - w);
-		top = std::min(top, sh - h);
-	} else {
-		const double aspect = box.w / box.h;
-		if (sw / sh > aspect) {
-			h = sh;
-			w = sh * aspect;
-		} else {
-			w = sw;
-			h = sw / aspect;
-		}
-		left = (sw - w) / 2;
-		top = (sh - h) / 2;
-	}
-	out.left = int(std::lround(left));
-	out.top = int(std::lround(top));
-	out.right = std::max(0, int(std::lround(sw - left - w)));
-	out.bottom = std::max(0, int(std::lround(sh - top - h)));
-	return out;
-}
-
 } // namespace blufox

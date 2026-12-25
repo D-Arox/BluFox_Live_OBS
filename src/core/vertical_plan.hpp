@@ -19,16 +19,8 @@ namespace blufox {
 constexpr double kVerticalWidth = 1080.0;
 constexpr double kVerticalHeight = 1920.0;
 
-// The part of a camera's picture that fills its box, in % of the picture.
-struct CropPercent {
-	double x = 0, y = 0, w = 100, h = 100;
-};
-
-struct VerticalCameraIn {
-	Rect rect; // in vertical units (1080 x 1920)
-	bool hasCrop = false;
-	CropPercent crop;
-};
+// A camera box in vertical units (1080 x 1920).
+using VerticalCameraIn = CameraBoxIn;
 
 struct VerticalItemIn {
 	std::string overlayId;
@@ -68,10 +60,5 @@ struct VerticalScenePlan {
 // 'hasGame': the landscape scene has a game, window or screen capture.
 // Empty plan (no parts) for the streamer's own scenes.
 VerticalScenePlan planVerticalScene(const VerticalSceneIn &in, const std::vector<PlanOverlay> &overlays, bool hasGame);
-
-// The crop (source pixels) that makes a source of sw x sh fill 'box' without
-// stretching: the given % of the picture, or (no crop given) its middle.
-// The part left is then scaled to the box.
-Crop coverCrop(double sw, double sh, const Rect &box, bool hasCrop, const CropPercent &crop);
 
 } // namespace blufox

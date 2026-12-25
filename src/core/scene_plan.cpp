@@ -2,6 +2,7 @@
 #include "scene_plan.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace blufox {
 
@@ -124,6 +125,8 @@ const char *overlayKindId(OverlayKind k)
 		return "events";
 	case OverlayKind::Leaderboard:
 		return "leaderboard";
+	case OverlayKind::Other:
+		return "other";
 	}
 	return "alerts";
 }
@@ -167,6 +170,8 @@ Rect overlayContentRect(OverlayKind kind)
 		return {48, 64, 360, 300};
 	case OverlayKind::Leaderboard:
 		return {1920 - 64 - 560, 72, 560, 420};
+	case OverlayKind::Other:
+		return {};
 	}
 	return {};
 }
@@ -197,6 +202,81 @@ Rect visibleRect(const PlannedPart &part)
 	return placedRect(part, {0, 0, kRefWidth, kRefHeight});
 }
 
+ScenePlan planLayoutScene(const SceneLayoutIn &layout, const PlanInput &in, std::vector<std::string> &used,
+			  bool &skippedCombined)
+{
+	// the template's own background, game and text (the Studio's stand-in picture is not on stream)
+	PlanInput base = in;
+	base.templates = {layout.tpl};
+	base.overlays.clear();
+	base.camera = false;
+	base.scenes.clear();
+	const PlanResult r = planScenes(base);
+	ScenePlan scene;
+	scene.tpl = layout.tpl;
+	if (!r.scenes.empty())
+		scene.parts = r.scenes.front().parts;
+	// the camera boxes, under every overlay (the Studio draws its camera stand-ins first)
+	if (in.camera) {
+		for (size_t i = 0; i < layout.cameras.size() && i < 2; ++i) {
+			const CameraBoxIn &c = layout.cameras[i];
+			if (c.rect.empty())
+				continue;
+			PlannedPart p;
+			// the first keeps the key the templates used, so an earlier build's camera moves
+			p.key = i == 0 ? std::string("camera") : "camera:" + std::to_string(i);
+			p.role = PartRole::Camera;
+			p.fit = Fit::Cover;
+			p.rect = c.rect;
+			p.camera = int(i);
+			p.hasCover = c.hasCrop;
+			p.cover = c.crop;
+			scene.parts.push_back(p);
+		}
+	}
+	std::vector<SceneItemIn> items = layout.items;
+	std::stable_sort(items.begin(), items.end(),
+			 [](const SceneItemIn &a, const SceneItemIn &b) { return a.z < b.z; });
+	for (const SceneItemIn &item : items) {
+		const auto o = std::find_if(in.overlays.begin(), in.overlays.end(),
+					    [&](const PlanOverlay &x) { return x.id == item.overlayId; });
+		if (o == in.overlays.end() || !o->enabled || !item.hasUrl || item.overlayId.empty())
+			continue;
+		if (o->combinedChat) {
+			skippedCombined = true;
+			continue;
+		}
+		const std::string key = "overlay:" + item.overlayId;
+		if (std::any_of(scene.parts.begin(), scene.parts.end(),
+				[&](const PlannedPart &p) { return p.key == key; }))
+			continue;
+		// the page draws the box (position, size, rotation, opacity): the source fills the frame
+		PlannedPart p;
+		p.key = key;
+		p.role = PartRole::Overlay;
+		p.fit = Fit::Stretch;
+		p.rect = {0, 0, kRefWidth, kRefHeight};
+		p.overlay = o->kind;
+		p.overlayId = item.overlayId;
+		p.sceneId = layout.id;
+		p.hidden = item.hidden;
+		p.box = item.box;
+		scene.parts.push_back(p);
+		if (std::find(used.begin(), used.end(), item.overlayId) == used.end())
+			used.push_back(item.overlayId);
+	}
+	if (layout.hasLayers) {
+		PlannedPart p;
+		p.key = "layers";
+		p.role = PartRole::Layers;
+		p.fit = Fit::Stretch;
+		p.rect = {0, 0, kRefWidth, kRefHeight};
+		p.sceneId = layout.id;
+		scene.parts.push_back(p);
+	}
+	return scene;
+}
+
 PlanResult planScenes(const PlanInput &in)
 {
 	PlanResult result;
@@ -205,6 +285,13 @@ PlanResult planScenes(const PlanInput &in)
 	for (SceneTemplate t : kAllTemplates) {
 		if (std::find(in.templates.begin(), in.templates.end(), t) == in.templates.end())
 			continue;
+		// the scene as BluFox's Studio arranged it, when BluFox sent it
+		const auto arranged = std::find_if(in.scenes.begin(), in.scenes.end(),
+						   [t](const SceneLayoutIn &s) { return s.tpl == t; });
+		if (arranged != in.scenes.end()) {
+			result.scenes.push_back(planLayoutScene(*arranged, in, used, result.skippedCombinedChat));
+			continue;
+		}
 		ScenePlan scene;
 		scene.tpl = t;
 		switch (t) {
@@ -292,9 +379,11 @@ PlanResult planScenes(const PlanInput &in)
 		}
 		result.scenes.push_back(std::move(scene));
 	}
-	for (const PlanOverlay &o : in.overlays)
-		if (o.kind == OverlayKind::Chat && o.combinedChat && o.enabled && o.hasUrl)
-			result.skippedCombinedChat = true;
+	// the templates leave every chat with YouTube chat out (the Studio's scenes say so above, only where it is placed)
+	if (in.scenes.empty())
+		for (const PlanOverlay &o : in.overlays)
+			if (o.kind == OverlayKind::Chat && o.combinedChat && o.enabled && o.hasUrl)
+				result.skippedCombinedChat = true;
 	result.overlaysUsed = int(used.size());
 	return result;
 }
@@ -310,6 +399,38 @@ LayoutError layoutError(int status, bool parsed, std::string_view errorCode)
 	if (status == 404)
 		return LayoutError::NotOnServer;
 	return LayoutError::Unreachable;
+}
+
+Crop coverCrop(double sw, double sh, const Rect &box, bool hasCrop, const CropPercent &crop)
+{
+	Crop out;
+	if (sw <= 0 || sh <= 0 || box.empty())
+		return out;
+	double left, top, w, h;
+	if (hasCrop) {
+		w = std::clamp(crop.w, 1.0, 100.0) / 100.0 * sw;
+		h = std::clamp(crop.h, 1.0, 100.0) / 100.0 * sh;
+		left = std::clamp(crop.x, 0.0, 100.0) / 100.0 * sw;
+		top = std::clamp(crop.y, 0.0, 100.0) / 100.0 * sh;
+		left = std::min(left, sw - w);
+		top = std::min(top, sh - h);
+	} else {
+		const double aspect = box.w / box.h;
+		if (sw / sh > aspect) {
+			h = sh;
+			w = sh * aspect;
+		} else {
+			w = sw;
+			h = sw / aspect;
+		}
+		left = (sw - w) / 2;
+		top = (sh - h) / 2;
+	}
+	out.left = int(std::lround(left));
+	out.top = int(std::lround(top));
+	out.right = std::max(0, int(std::lround(sw - left - w)));
+	out.bottom = std::max(0, int(std::lround(sh - top - h)));
+	return out;
 }
 
 } // namespace blufox
