@@ -96,8 +96,8 @@ void testDropped()
 {
 	Layout l;
 	const QString list =
-		overlayJson(QStringLiteral("o1"), QStringLiteral("nonsense"), link()) +
-		QLatin1Char(',') + // unknown kind
+		overlayJson(QStringLiteral("o1"), QStringLiteral("Not a kind!"), link()) +
+		QLatin1Char(',') + // not a kind at all
 		overlayJson(QStringLiteral("bad id!"), QStringLiteral("alerts"), link()) + QLatin1Char(',') +
 		overlayJson(QString(41, QLatin1Char('a')), QStringLiteral("alerts"), link()) + QLatin1Char(',') +
 		overlayJson(QStringLiteral("o5"), QStringLiteral("alerts"), link()) + QLatin1Char(',') +
@@ -226,8 +226,130 @@ void testVertical()
 	CHECK(old.verticalScenes.isEmpty());
 }
 
+// A kind this plugin has no name for (the overlay pack's, Live 3.0's) stays: its page draws itself.
+void testOtherKinds()
+{
+	Layout l;
+	const QString list = overlayJson(QStringLiteral("h1"), QStringLiteral("hype"), link()) + QLatin1Char(',') +
+			     overlayJson(QStringLiteral("x1"), QStringLiteral("other"), link()) + QLatin1Char(',') +
+			     overlayJson(QStringLiteral("x2"), QStringLiteral("x"), link());
+	CHECK(parseLayout(layoutJson(list), l));
+	CHECK_EQ(l.overlays.size(), qsizetype(1));
+	if (l.overlays.size() == 1) {
+		CHECK(l.overlays[0].kind == OverlayKind::Other);
+		CHECK(l.overlays[0].kindId == QStringLiteral("hype"));
+		CHECK(!l.overlays[0].url.isEmpty());
+	}
+}
+
+void testSceneOverlayUrls()
+{
+	const std::string page = std::string("https://live.blufox-studio.com/o/") + kToken;
+	CHECK(isLiveSceneOverlayUrl(page + "?scene=game"));
+	CHECK(isLiveSceneOverlayUrl(page + "?scene=c-duo&product=live"));
+	CHECK(isLiveSceneOverlayUrl(page + "?product=live&scene=brb"));
+	CHECK(!isLiveSceneOverlayUrl(page));                                 // no scene
+	CHECK(!isLiveSceneOverlayUrl(page + "?scene=game&format=vertical")); // the vertical page
+	CHECK(!isLiveSceneOverlayUrl(page + "?scene=Game"));
+	CHECK(!isLiveSceneOverlayUrl(page + "?scene=game&scene=brb"));
+	CHECK(!isLiveSceneOverlayUrl(page + "?scene=game&x=1"));
+	CHECK(!isLiveSceneOverlayUrl(page + "?scene=game#x"));
+	CHECK(!isLiveSceneOverlayUrl(std::string("https://evil.example/o/") + kToken + "?scene=game"));
+	CHECK(!isLiveSceneOverlayUrl(std::string("http://live.blufox-studio.com/o/") + kToken + "?scene=game"));
+	CHECK(!isLiveSceneOverlayUrl(
+		"https://live.blufox-studio.com/o/layers/w1/abcdefghijklmnopqrstuvwxyz012345?scene=game"));
+}
+
+// The owner's Gameplay scene as GET /obs/layout sends it: every box, the camera box, the transition, the links.
+void testScenes()
+{
+	const QString page = QStringLiteral("https://live.blufox-studio.com/o/") + kToken;
+	const QString layers =
+		QStringLiteral("https://live.blufox-studio.com/o/layers/w1/abcdefghijklmnopqrstuvwxyz012345");
+	const QString scenes =
+		QStringLiteral(
+			R"("scenes":[)"
+			R"({"id":"game","template":"gameplay","name":"","items":[)"
+			R"({"overlayId":"a1","kind":"alerts","x":410,"y":140,"width":1100,"height":400,"scale":1,"rotation":0,"opacity":100,"hidden":false,"z":0,"url":"%1?scene=game"},)"
+			R"({"overlayId":"g1","kind":"goal","x":1400,"y":280,"width":472,"height":70,"scale":0.726,"rotation":0,"opacity":100,"hidden":false,"z":1,"url":"%1?scene=game"},)"
+			R"({"overlayId":"c1","kind":"chat","x":1400,"y":379,"width":472,"height":655,"scale":1.004,"rotation":12.5,"opacity":80,"hidden":true,"z":2,"url":"%1?scene=game"},)"
+			R"({"overlayId":"c1","kind":"chat","x":0,"y":0,"width":1,"height":1,"url":"%1?scene=game"},)"
+			R"({"overlayId":"e1","kind":"events","x":0,"y":0,"width":300,"height":200,"url":"%1?scene=brb"},)"
+			R"({"overlayId":"v1","kind":"goal","x":0,"y":0,"width":300,"height":200,"url":"%1"},)"
+			R"({"overlayId":"bad id","x":0,"y":0,"width":300,"height":200,"url":"%1?scene=game"}],)"
+			R"("cameras":[{"x":1400,"y":48,"width":472,"height":220},{"x":0,"y":0,"width":4,"height":4}],)"
+			R"("transition":{"kind":"fade","ms":450},"layersUrl":"%2?scene=game"},)"
+			R"({"id":"starting","template":"starting-soon","name":"","items":[],"cameras":[],"transition":{"kind":"cut","ms":0},"layersUrl":"%2?scene=game&format=vertical"},)"
+			R"({"id":"c-duo","template":null,"name":"Duo
+night","items":[],"transition":{"kind":"wipe","ms":9}},)"
+			R"({"id":"game","template":"gameplay","name":"","items":[]}])")
+			.arg(page, layers);
+	const QByteArray json =
+		QStringLiteral(R"({"version":7,"sentAt":null,"overlaysChangedAt":null,"links":true,"overlays":[],%1})")
+			.arg(scenes)
+			.toUtf8();
+	Layout l;
+	CHECK(parseLayout(json, l));
+	CHECK_EQ(l.scenes.size(), qsizetype(3)); // the second "game" is dropped
+	const LayoutScene &g = l.scenes[0];
+	CHECK(g.templateId == QStringLiteral("gameplay"));
+	CHECK_EQ(g.items.size(), qsizetype(5)); // the bad id and the second c1 are dropped
+	CHECK(g.items[1].overlayId == QStringLiteral("g1"));
+	CHECK_EQ(g.items[1].box.x, 1400.0);
+	CHECK_EQ(g.items[1].box.y, 280.0);
+	CHECK_EQ(g.items[1].box.w, 472.0);
+	CHECK_EQ(g.items[1].box.h, 70.0);
+	CHECK(g.items[1].url == page + QStringLiteral("?scene=game"));
+	CHECK_EQ(g.items[2].rotation, 12.5);
+	CHECK_EQ(g.items[2].opacity, 80.0);
+	CHECK(g.items[2].hidden);
+	CHECK_EQ(g.items[2].z, 2);
+	// another scene's page and the plain link are not this scene's page
+	CHECK(g.items[3].url.isEmpty());
+	CHECK(g.items[4].url.isEmpty());
+	CHECK_EQ(g.cameras.size(), qsizetype(2)); // the tiny one is made 16 x 16
+	CHECK_EQ(g.cameras[0].rect.x, 1400.0);
+	CHECK_EQ(g.cameras[0].rect.h, 220.0);
+	CHECK(g.transitionKind == QStringLiteral("fade"));
+	CHECK_EQ(g.transitionMs, 450);
+	CHECK(g.layersUrl == layers + QStringLiteral("?scene=game"));
+	CHECK(l.scenes[1].transitionKind == QStringLiteral("cut"));
+	CHECK_EQ(l.scenes[1].transitionMs, 0);
+	CHECK(l.scenes[1].layersUrl.isEmpty()); // the vertical layers page is not the landscape one
+	CHECK(l.scenes[2].templateId.isEmpty());
+	CHECK(l.scenes[2].name == QStringLiteral("Duo night"));
+	CHECK(l.scenes[2].transitionKind.isEmpty());
+
+	CHECK(findScene(l, SceneTemplate::Gameplay) == &g);
+	CHECK(findScene(l, SceneTemplate::Ending) == nullptr);
+	CHECK(sceneItemUrl(l, QStringLiteral("game"), QStringLiteral("c1")) == page + QStringLiteral("?scene=game"));
+	CHECK(sceneItemUrl(l, QStringLiteral("starting"), QStringLiteral("c1")).isEmpty());
+
+	const auto in = sceneLayoutIn(g);
+	CHECK(in.has_value());
+	if (in) {
+		CHECK(in->id == "game" && in->tpl == SceneTemplate::Gameplay);
+		CHECK_EQ(in->items.size(), size_t(5));
+		CHECK(in->items[2].hasUrl && in->items[2].hidden && in->items[2].rotation == 12.5);
+		CHECK(!in->items[3].hasUrl);
+		CHECK_EQ(in->cameras.size(), size_t(2));
+		CHECK(in->hasLayers);
+	}
+	CHECK(!sceneLayoutIn(l.scenes[2])); // the streamer's own scenes aren't built
+
+	// without links nothing reaches OBS
+	Layout off;
+	CHECK(parseLayout(QByteArray(json).replace("\"links\":true", "\"links\":false"), off));
+	CHECK(off.scenes[0].items[0].url.isEmpty());
+	CHECK(off.scenes[0].layersUrl.isEmpty());
+	CHECK_EQ(off.scenes[0].cameras.size(), qsizetype(2));
+}
+
 int main()
 {
+	testOtherKinds();
+	testSceneOverlayUrls();
+	testScenes();
 	testVertical();
 	testOverlayUrls();
 	testParse();

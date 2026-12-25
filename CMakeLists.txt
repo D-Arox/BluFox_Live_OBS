@@ -69,6 +69,7 @@ target_sources(
     src/core/quick_actions.cpp
     src/core/scene_ownership.cpp
     src/core/scene_plan.cpp
+    src/core/scene_transform.cpp
     src/core/sha256.cpp
     src/core/speedtest.cpp
     src/core/status.cpp

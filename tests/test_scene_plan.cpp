@@ -273,6 +273,85 @@ void testPlacedRect()
 	CHECK(placedRect(p, {0, 0, 10, 10}).empty());
 }
 
+SceneLayoutIn arranged(SceneTemplate tpl, const char *id)
+{
+	SceneLayoutIn s;
+	s.id = id;
+	s.tpl = tpl;
+	return s;
+}
+
+SceneItemIn item(const char *id, Rect box, int z, bool hidden = false)
+{
+	SceneItemIn i;
+	i.overlayId = id;
+	i.box = box;
+	i.z = z;
+	i.hidden = hidden;
+	i.hasUrl = true;
+	return i;
+}
+
+// The Studio's scene decides: its camera boxes, its overlays (and no others) bottom to top, hidden ones hidden,
+// its layers page on top; the template keeps its background, game and text.
+void testArrangedScene()
+{
+	PlanInput in = everything();
+	in.templates = {SceneTemplate::Gameplay, SceneTemplate::StartingSoon, SceneTemplate::Ending};
+	in.overlays.push_back(overlay("h1", OverlayKind::Other));
+	in.overlays.push_back(overlay("y1", OverlayKind::Chat, true));
+	SceneLayoutIn game = arranged(SceneTemplate::Gameplay, "game");
+	game.items = {item("c1", {1400, 379, 472, 655}, 3),     item("g1", {1400, 280, 472, 70}, 1),
+		      item("h1", {40, 560, 620, 170}, 2, true), item("a1", {410, 140, 1100, 400}, 0),
+		      item("y1", {0, 0, 400, 400}, 4),          item("gone", {0, 0, 100, 100}, 5)};
+	SceneItemIn noLink = item("e1", {48, 64, 560, 460}, 6);
+	noLink.hasUrl = false;
+	game.items.push_back(noLink);
+	CameraBoxIn cam;
+	cam.rect = {1400, 48, 472, 220};
+	CameraBoxIn second;
+	second.rect = {80, 80, 560, 315};
+	second.hasCrop = true;
+	second.crop = {10, 0, 60, 100};
+	game.cameras = {cam, second};
+	game.hasLayers = true;
+	SceneLayoutIn starting = arranged(SceneTemplate::StartingSoon, "starting"); // nothing in it
+	in.scenes = {game, starting};
+	const PlanResult r = planScenes(in);
+	CHECK_EQ(r.scenes.size(), size_t(3));
+	if (r.scenes.size() != 3)
+		return;
+	const ScenePlan &s = r.scenes[1]; // the board's order: Starting soon, Gameplay, Ending
+	CHECK(s.tpl == SceneTemplate::Gameplay);
+	std::string keys;
+	for (const PlannedPart &p : s.parts)
+		keys += p.key + " ";
+	CHECK_EQ(keys, std::string("game camera camera:1 overlay:a1 overlay:g1 overlay:h1 overlay:c1 layers "));
+	const PlannedPart *c0 = part(s, "camera");
+	const PlannedPart *c1 = part(s, "camera:1");
+	CHECK(c0 && c0->fit == Fit::Cover && c0->rect.x == 1400 && c0->rect.y == 48 && c0->rect.h == 220);
+	CHECK(c1 && c1->camera == 1 && c1->hasCover && c1->cover.x == 10);
+	const PlannedPart *h = part(s, "overlay:h1");
+	CHECK(h && h->hidden && h->overlay == OverlayKind::Other && h->sceneId == "game");
+	const PlannedPart *chat = part(s, "overlay:c1");
+	CHECK(chat && chat->rect.x == 0 && chat->rect.w == kRefWidth && chat->rect.h == kRefHeight &&
+	      chat->crop.none());
+	CHECK(chat && chat->rotation == 0 && !chat->hidden);
+	CHECK(part(s, "layers") && part(s, "layers")->role == PartRole::Layers && part(s, "layers")->sceneId == "game");
+	CHECK(r.skippedCombinedChat);
+	// Starting soon: arranged empty in the Studio, so no template overlays; its title stays
+	const ScenePlan &st = r.scenes[0];
+	CHECK(part(st, "title") && part(st, "background"));
+	CHECK(!part(st, "overlay:chat") && !part(st, "overlay:alerts") && !part(st, "overlay:c1"));
+	// Ending: not sent, the template's own parts
+	CHECK(part(r.scenes[2], "overlay:events") && part(r.scenes[2], "overlay:leaderboard"));
+	CHECK_EQ(r.overlaysUsed, 6); // a1 g1 h1 c1 + e1 l1 of Ending
+	// no camera chosen: no camera parts
+	in.camera = false;
+	const PlanResult nocam = planScenes(in);
+	CHECK(!part(nocam.scenes[1], "camera") && !part(nocam.scenes[1], "camera:1"));
+}
+
 } // namespace
 
 int main()
@@ -287,6 +366,7 @@ int main()
 	testOverlayChoice();
 	testCombinedChatNeverPlaced();
 	testPlacedRect();
+	testArrangedScene();
 	// Why the overlays didn't load: each answer of GET /api/v1/obs/layout
 	CHECK(layoutError(200, true, "") == LayoutError::None);
 	CHECK(layoutError(200, false, "") == LayoutError::Unreachable); // not a layout

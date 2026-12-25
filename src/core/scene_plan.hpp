@@ -4,10 +4,17 @@
 //
 // Everything is placed on a 1920 x 1080 reference canvas ("units"); the OBS
 // side scales it to the real canvas. BluFox Live overlay pages are see-through
-// 1920 x 1080 pages that place their own content (chat on the right, the goal
-// bottom left, ...), so an overlay is a full-canvas browser source. Only where
-// a template needs room (the camera under the chat in Gameplay) the chat page
-// is cropped and shifted; its content keeps its size.
+// 1920 x 1080 pages that place their own content, so an overlay is a
+// full-canvas browser source at 0,0 without crop, scale or rotation.
+//
+// When BluFox sends the scene as the Studio arranged it (GET /obs/layout
+// scenes[]), that scene decides: each overlay's page link with ?scene=<id>
+// draws its box exactly where the Studio draws it (size, rotation, opacity
+// and the scene's chat style included), the camera goes into the scene's
+// camera boxes, and the scene's own layers page goes on top. Applying the
+// position again in OBS would move the box twice, so overlay parts stay
+// full-frame. Only without that (an older BluFox) the templates' own places
+// are used.
 #pragma once
 
 #include <cstdint>
@@ -30,7 +37,9 @@ constexpr SceneTemplate kAllTemplates[] = {SceneTemplate::StartingSoon, SceneTem
 const char *templateId(SceneTemplate t);
 std::optional<SceneTemplate> parseTemplateId(std::string_view id);
 
-enum class OverlayKind { Alerts, Goal, Chat, Events, Leaderboard };
+// Other: a kind this plugin has no picture or name of its own for (the overlay
+// pack's and Live 3.0's kinds). Its page draws itself like any other.
+enum class OverlayKind { Alerts, Goal, Chat, Events, Leaderboard, Other };
 const char *overlayKindId(OverlayKind k);
 std::optional<OverlayKind> parseOverlayKind(std::string_view id);
 
@@ -55,6 +64,19 @@ struct Crop {
 	bool none() const { return left == 0 && top == 0 && right == 0 && bottom == 0; }
 };
 
+// The part of a camera's picture that fills its box, in % of the picture.
+struct CropPercent {
+	double x = 0, y = 0, w = 100, h = 100;
+};
+
+// A camera box of a scene from BluFox (frame units), with the part of the
+// camera that fills it when one is given (else its middle).
+struct CameraBoxIn {
+	Rect rect;
+	bool hasCrop = false;
+	CropPercent crop;
+};
+
 enum class PartRole {
 	Background, // a solid colour behind everything
 	Title,      // big centred text
@@ -62,6 +84,7 @@ enum class PartRole {
 	Game,       // game, window or screen capture
 	Camera,
 	Overlay, // a BluFox Live overlay page (browser source)
+	Layers,  // the scene's own layers page from BluFox (browser source)
 };
 
 // How a source fills its rectangle.
@@ -69,6 +92,7 @@ enum class Fit {
 	Stretch, // exactly the rectangle (colour, overlay pages)
 	Contain, // as big as fits, centred, aspect kept (game, camera)
 	Shrink,  // only made smaller when too big, centred (text)
+	Cover, // fills the rectangle, the middle of the source (or 'cover') cropped to its shape (a scene's camera box)
 };
 
 struct PlannedPart {
@@ -79,9 +103,23 @@ struct PlannedPart {
 	Fit fit = Fit::Stretch;
 	Rect rect; // where it goes, in units
 	Crop crop; // in source pixels (overlay pages: page pixels)
+	// Degrees clockwise around the rectangle's centre (as the Studio rotates).
+	// Overlay pages draw their own rotation, so their parts keep 0.
+	double rotation = 0;
+	bool hidden = false; // added, but switched off (hidden in the Studio)
+	// Fit::Cover: the part of the source that fills the rectangle.
+	bool hasCover = false;
+	CropPercent cover;
+	int camera = 0; // Camera: which box of the scene (0, or 1 for Duo's second)
 	// Overlays
 	OverlayKind overlay = OverlayKind::Alerts;
 	std::string overlayId;
+	// The scene whose page this is (the link with ?scene=<id>), or empty: the
+	// overlay's plain link. Layers: the scene of the layers page.
+	std::string sceneId;
+	// Where the page draws the box (units, unrotated): for the dialog's
+	// painted preview only. Empty: the kind's usual place.
+	Rect box;
 	// Text: a locale key the OBS side translates; size in units.
 	std::string textKey;
 	int textSize = 0;
@@ -104,11 +142,34 @@ struct PlanOverlay {
 	bool combinedChat = false;
 };
 
+// One overlay of a scene as BluFox's Studio placed it (GET /obs/layout
+// scenes[].items).
+struct SceneItemIn {
+	std::string overlayId;
+	Rect box; // units, unrotated
+	double rotation = 0;
+	double opacity = 100;
+	bool hidden = false;
+	int z = 0;
+	bool hasUrl = false; // a valid page link with ?scene=<id> came with it
+};
+
+// One scene as BluFox's Studio arranged it.
+struct SceneLayoutIn {
+	std::string id; // game, chatting, ... (the page links' ?scene=)
+	SceneTemplate tpl = SceneTemplate::Gameplay;
+	std::vector<SceneItemIn> items;
+	std::vector<CameraBoxIn> cameras;
+	bool hasLayers = false;
+};
+
 struct PlanInput {
 	std::vector<SceneTemplate> templates;
 	bool camera = false;
 	GameMode game = GameMode::AnyFullscreen;
 	std::vector<PlanOverlay> overlays;
+	// The scenes from BluFox (empty: an older BluFox; the templates' places).
+	std::vector<SceneLayoutIn> scenes;
 };
 
 struct PlanResult {
@@ -125,6 +186,21 @@ const PlanOverlay *pickOverlay(const std::vector<PlanOverlay> &overlays, Overlay
 
 // Where an overlay page draws its content, in page pixels (1920 x 1080).
 Rect overlayContentRect(OverlayKind kind);
+
+// The template's scene as BluFox's Studio arranged it: the template's own
+// background, game and text, then the camera boxes (when there is a camera),
+// every overlay of the scene bottom to top (z) as a full-frame page with the
+// scene's link, and the scene's layers page on top. Only overlays that are on,
+// have links and may be shown are placed (never a chat with YouTube chat).
+// 'used' collects the overlay ids placed; 'skippedCombined' is set when a chat
+// with YouTube chat was left out.
+ScenePlan planLayoutScene(const SceneLayoutIn &layout, const PlanInput &in, std::vector<std::string> &used,
+			  bool &skippedCombined);
+
+// The crop (source pixels) that makes a source of sw x sh fill 'box' without
+// stretching: the given % of the picture, or (no crop given) its middle.
+// The part left is then scaled to the box.
+Crop coverCrop(double sw, double sh, const Rect &box, bool hasCrop, const CropPercent &crop);
 
 // Where 'pagePart' of a part's source ends up on the canvas: the crop is
 // applied, then the rest is placed at the part's rectangle (1:1 for overlay

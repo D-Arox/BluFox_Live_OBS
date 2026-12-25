@@ -225,8 +225,15 @@ void paintScenePlan(QPainter &p, const QRectF &target, const ScenePlan &plan, co
 			p.drawText(r, Qt::AlignCenter, T(QString::fromStdString(part.textKey)));
 			break;
 		}
+		case PartRole::Layers:
+			// the streamer's own layers: drawn by their page only
+			break;
 		case PartRole::Overlay: {
-			const Rect content = placedRect(part, overlayContentRect(part.overlay));
+			if (part.hidden)
+				break;
+			// where the Studio put it (the page draws exactly there), else the kind's usual place
+			const Rect content = part.box.empty() ? placedRect(part, overlayContentRect(part.overlay))
+							      : part.box;
 			if (content.empty())
 				break;
 			const QRectF c = map(content);
@@ -238,14 +245,19 @@ void paintScenePlan(QPainter &p, const QRectF &target, const ScenePlan &plan, co
 				paintGoal(p, c, unit);
 				break;
 			case OverlayKind::Events:
-				paintList(p, map({48, 64, 360, 230}), unit, 4, QColor(0xff, 0xd9, 0xc7));
+				paintList(p, part.box.empty() ? map({48, 64, 360, 230}) : c, unit, 4,
+					  QColor(0xff, 0xd9, 0xc7));
 				break;
 			case OverlayKind::Leaderboard:
-				paintList(p, map({1296, 72, 560, 330}), unit, 5, QColor(0xff, 0xb5, 0x47));
+				paintList(p, part.box.empty() ? map({1296, 72, 560, 330}) : c, unit, 5,
+					  QColor(0xff, 0xb5, 0x47));
+				break;
+			case OverlayKind::Other:
+				paintList(p, c, unit, 3, QColor(0xcf, 0xd7, 0xe6));
 				break;
 			case OverlayKind::Alerts:
 				if (o.sample)
-					paintAlert(p, map({560, 110, 800, 170}), unit, o);
+					paintAlert(p, part.box.empty() ? map({560, 110, 800, 170}) : c, unit, o);
 				break;
 			}
 			break;

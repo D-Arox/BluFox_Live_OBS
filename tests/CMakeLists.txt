@@ -23,6 +23,7 @@ add_library(
   ${CORE_DIR}/quick_actions.cpp
   ${CORE_DIR}/scene_ownership.cpp
   ${CORE_DIR}/scene_plan.cpp
+  ${CORE_DIR}/scene_transform.cpp
   ${CORE_DIR}/sha256.cpp
   ${CORE_DIR}/speedtest.cpp
   ${CORE_DIR}/status.cpp
@@ -62,6 +63,7 @@ set(
   test_health
   test_activity
   test_vertical_plan
+  test_scene_transform
 )
 foreach(_test IN LISTS _tests)
   add_executable(${_test} ${_test}.cpp)

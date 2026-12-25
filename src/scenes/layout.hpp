@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The layout from BluFox (GET /obs/layout, docs/API.md): the channel's BluFox
-// Live overlays with their private links, and the version of the web's last
-// "Send to OBS". Parsed strictly: anything unexpected is dropped, and a link
+// Live overlays with their private links, the version of the web's last
+// "Send to OBS", and every scene as the Studio arranged it (landscape and
+// vertical: each overlay's box and its page link for that scene, the camera
+// boxes, the transition, the scene's own layers page). Parsed strictly: anything unexpected is dropped, and a link
 // that is not a BluFox Live overlay page never reaches OBS. Only needs QtCore,
 // so parsing is unit tested.
 //
@@ -16,6 +18,7 @@
 #include <QString>
 #include <QVector>
 
+#include <optional>
 #include <vector>
 
 namespace blufox {
@@ -25,25 +28,43 @@ constexpr int kLayoutMaxOverlays = 50;
 struct LayoutOverlay {
 	QString id;
 	OverlayKind kind = OverlayKind::Alerts;
+	QString kindId; // BluFox's kind ("hype" for OverlayKind::Other)
 	QString name;
 	bool enabled = true;
 	QString url; // empty: no link (not allowed, or not a valid overlay page)
 	bool combinedChat = false;
 };
 
-// The vertical picture of one scene (BluFox: scenes[].vertical). Positions in
-// the 1080 x 1920 frame.
-struct LayoutVerticalItem {
+// One overlay of a scene: its box (frame px, unrotated) as the Studio draws it,
+// and the page link for that scene, which draws exactly that box.
+struct LayoutSceneItem {
 	QString overlayId;
-	QString url; // empty: no link, or not a vertical overlay page
+	QString url; // empty: no link, or not that scene's overlay page
+	Rect box;
+	double rotation = 0;
+	double opacity = 100;
 	bool hidden = false;
 	int z = 0;
 };
+using LayoutVerticalItem = LayoutSceneItem;
 
-struct LayoutVerticalScene {
+// One scene as the Studio arranged it (BluFox: scenes[]), 1920 x 1080.
+struct LayoutScene {
 	QString id;         // game, chatting, ... or c-... for the streamer's own
 	QString templateId; // the plugin template ("gameplay"), empty for own scenes
-	QVector<LayoutVerticalItem> items;
+	QString name;       // the streamer's own scenes' name
+	QVector<LayoutSceneItem> items;
+	QVector<CameraBoxIn> cameras;
+	// The transition into the scene; empty kind: none sent.
+	QString transitionKind; // "cut" or "fade"
+	int transitionMs = 0;
+	QString layersUrl; // empty: none, or not that scene's layers page
+};
+
+struct LayoutVerticalScene {
+	QString id;                        // game, chatting, ... or c-... for the streamer's own
+	QString templateId;                // the plugin template ("gameplay"), empty for own scenes
+	QVector<LayoutVerticalItem> items; // positions in the 1080 x 1920 frame
 	QVector<VerticalCameraIn> cameras;
 	QString layersUrl; // empty: none, or not a vertical layers page
 	bool arranged = false;
@@ -55,6 +76,8 @@ struct Layout {
 	QString overlaysChangedAt;
 	bool links = false; // the server handed out links at all
 	QVector<LayoutOverlay> overlays;
+	// The scenes (absent from servers before the overlay pack: none).
+	QVector<LayoutScene> scenes;
 	// The vertical picture (absent from older servers: off, no scenes).
 	bool verticalOn = false;
 	QVector<LayoutVerticalScene> verticalScenes;
@@ -65,6 +88,15 @@ struct Layout {
 // cleaned, and a link that fails isLiveOverlayUrl() is dropped (the overlay
 // stays, without a link).
 bool parseLayout(const QByteArray &json, Layout &out);
+
+// One scene as the scene plan takes it; null for the streamer's own scenes.
+std::optional<SceneLayoutIn> sceneLayoutIn(const LayoutScene &scene);
+
+// The scene of a template, or null.
+const LayoutScene *findScene(const Layout &layout, SceneTemplate tpl);
+
+// The link of an overlay's page in a scene (empty: none).
+QString sceneItemUrl(const Layout &layout, const QString &sceneId, const QString &overlayId);
 
 // One scene's vertical picture as the vertical plan takes it.
 VerticalSceneIn verticalSceneIn(const LayoutVerticalScene &scene);
