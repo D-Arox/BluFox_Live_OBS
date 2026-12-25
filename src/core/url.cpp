@@ -258,15 +258,29 @@ bool livePage(std::string_view url, ParsedUrl *out)
 
 } // namespace
 
-bool isLiveVerticalOverlayUrl(std::string_view url)
+namespace {
+
+bool sceneOverlayPage(std::string_view url, bool vertical)
 {
 	ParsedUrl u;
-	if (!livePage(url, &u) || !sceneQuery(u.query, true))
+	if (!livePage(url, &u) || !sceneQuery(u.query, vertical))
 		return false;
 	constexpr std::string_view prefix = "/o/";
 	if (u.path.compare(0, prefix.size(), prefix) != 0)
 		return false;
 	return idChars(std::string_view(u.path).substr(prefix.size()), 20, 128);
+}
+
+} // namespace
+
+bool isLiveSceneOverlayUrl(std::string_view url)
+{
+	return sceneOverlayPage(url, false);
+}
+
+bool isLiveVerticalOverlayUrl(std::string_view url)
+{
+	return sceneOverlayPage(url, true);
 }
 
 bool isLiveLayersUrl(std::string_view url, bool vertical)

@@ -8,6 +8,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QUrl>
+#include <QUrlQuery>
 
 #include <algorithm>
 #include <cmath>
@@ -66,73 +68,120 @@ const QRegularExpression &sceneIdRe()
 	return re;
 }
 
-// scenes[].vertical and vertical.on: links only when the server handed out links
-// and they are the vertical pages of BluFox Live; a camera's crop only when usable.
-void parseVertical(const QJsonObject &o, Layout &l)
+// A scene's items: links only when the server handed out links and they are
+// that scene's pages (with format=vertical in the vertical picture).
+QVector<LayoutSceneItem> parseItems(const QJsonArray &list, bool links, bool vertical, const QString &sceneId)
+{
+	const double fw = vertical ? kVerticalWidth : kRefWidth;
+	const double fh = vertical ? kVerticalHeight : kRefHeight;
+	QVector<LayoutSceneItem> out;
+	for (const QJsonValue &iv : list) {
+		if (out.size() >= 40)
+			break;
+		const QJsonObject io = iv.toObject();
+		LayoutSceneItem item;
+		item.overlayId = io["overlayId"].toString();
+		if (!validId(item.overlayId))
+			continue;
+		bool seen = false;
+		for (const LayoutSceneItem &x : out)
+			seen = seen || x.overlayId == item.overlayId;
+		if (seen)
+			continue;
+		item.box = Rect{number(io["x"], -fw, 2 * fw, 0), number(io["y"], -fh, 2 * fh, 0),
+				number(io["width"], 0, 2 * fw, 0), number(io["height"], 0, 2 * fh, 0)};
+		item.rotation = number(io["rotation"], -360, 360, 0);
+		item.opacity = number(io["opacity"], 0, 100, 100);
+		item.hidden = io["hidden"].toBool(false);
+		item.z = int(number(io["z"], 0, 1000, out.size()));
+		const QString url = io["url"].toString();
+		const std::string u = url.toStdString();
+		// only this scene's page: another scene's draws the box somewhere else
+		if (links && (vertical ? isLiveVerticalOverlayUrl(u) : isLiveSceneOverlayUrl(u)) &&
+		    QUrlQuery(QUrl(url).query()).queryItemValue(QStringLiteral("scene")) == sceneId)
+			item.url = url;
+		out.push_back(item);
+	}
+	return out;
+}
+
+// Camera boxes (at most two), each with its crop only when usable.
+QVector<CameraBoxIn> parseCameras(const QJsonArray &list, bool vertical)
+{
+	const double fw = vertical ? kVerticalWidth : kRefWidth;
+	const double fh = vertical ? kVerticalHeight : kRefHeight;
+	QVector<CameraBoxIn> out;
+	for (const QJsonValue &cv : list) {
+		if (out.size() >= 2)
+			break;
+		const QJsonObject co = cv.toObject();
+		CameraBoxIn cam;
+		cam.rect = Rect{number(co["x"], -fw, fw, 0), number(co["y"], -fh, fh, 0),
+				number(co["width"], 16, fw, 0), number(co["height"], 16, fh, 0)};
+		if (cam.rect.empty())
+			continue;
+		const QJsonObject crop = co["crop"].toObject();
+		if (crop["width"].isDouble() && crop["height"].isDouble()) {
+			cam.hasCrop = true;
+			cam.crop.w = number(crop["width"], 1, 100, 100);
+			cam.crop.h = number(crop["height"], 1, 100, 100);
+			cam.crop.x = number(crop["x"], 0, 100 - cam.crop.w, 0);
+			cam.crop.y = number(crop["y"], 0, 100 - cam.crop.h, 0);
+		}
+		out.push_back(cam);
+	}
+	return out;
+}
+
+// scenes[] (landscape), scenes[].vertical and vertical.on.
+void parseScenes(const QJsonObject &o, Layout &l)
 {
 	const QJsonObject v = o["vertical"].toObject();
 	l.verticalOn = v["on"].toBool(false);
 	const QJsonArray scenes = o["scenes"].toArray();
 	for (const QJsonValue &sv : scenes) {
-		if (l.verticalScenes.size() >= 20)
+		if (l.scenes.size() >= 20)
 			break;
 		const QJsonObject s = sv.toObject();
-		const QJsonObject vs = s["vertical"].toObject();
-		if (vs.isEmpty())
-			continue;
-		LayoutVerticalScene scene;
+		LayoutScene scene;
 		scene.id = s["id"].toString();
 		if (!sceneIdRe().match(scene.id).hasMatch())
 			continue;
 		bool seen = false;
-		for (const LayoutVerticalScene &x : l.verticalScenes)
+		for (const LayoutScene &x : l.scenes)
 			seen = seen || x.id == scene.id;
 		if (seen)
 			continue;
 		const QString tpl = s["template"].toString();
 		if (parseTemplateId(tpl.toStdString()))
 			scene.templateId = tpl;
-		scene.arranged = vs["arranged"].toBool(false);
-		for (const QJsonValue &iv : vs["items"].toArray()) {
-			if (scene.items.size() >= 40)
-				break;
-			const QJsonObject io = iv.toObject();
-			LayoutVerticalItem item;
-			item.overlayId = io["overlayId"].toString();
-			if (!validId(item.overlayId))
-				continue;
-			item.hidden = io["hidden"].toBool(false);
-			item.z = int(number(io["z"], 0, 1000, scene.items.size()));
-			const QString url = io["url"].toString();
-			if (l.links && isLiveVerticalOverlayUrl(url.toStdString()))
-				item.url = url;
-			scene.items.push_back(item);
+		scene.name = cleanName(s["name"].toString());
+		scene.items = parseItems(s["items"].toArray(), l.links, false, scene.id);
+		scene.cameras = parseCameras(s["cameras"].toArray(), false);
+		const QJsonObject tr = s["transition"].toObject();
+		const QString kind = tr["kind"].toString();
+		if (kind == QLatin1String("cut") || kind == QLatin1String("fade")) {
+			scene.transitionKind = kind;
+			scene.transitionMs = kind == QLatin1String("fade") ? int(number(tr["ms"], 0, 5000, 300)) : 0;
 		}
-		for (const QJsonValue &cv : vs["cameras"].toArray()) {
-			if (scene.cameras.size() >= 2)
-				break;
-			const QJsonObject co = cv.toObject();
-			VerticalCameraIn cam;
-			cam.rect = Rect{number(co["x"], -kVerticalWidth, kVerticalWidth, 0),
-					number(co["y"], -kVerticalHeight, kVerticalHeight, 0),
-					number(co["width"], 16, kVerticalWidth, 0),
-					number(co["height"], 16, kVerticalHeight, 0)};
-			if (cam.rect.empty())
-				continue;
-			const QJsonObject crop = co["crop"].toObject();
-			if (crop["width"].isDouble() && crop["height"].isDouble()) {
-				cam.hasCrop = true;
-				cam.crop.w = number(crop["width"], 1, 100, 100);
-				cam.crop.h = number(crop["height"], 1, 100, 100);
-				cam.crop.x = number(crop["x"], 0, 100 - cam.crop.w, 0);
-				cam.crop.y = number(crop["y"], 0, 100 - cam.crop.h, 0);
-			}
-			scene.cameras.push_back(cam);
-		}
-		const QString layers = vs["layersUrl"].toString();
-		if (l.links && isLiveLayersUrl(layers.toStdString(), true))
+		const QString layers = s["layersUrl"].toString();
+		if (l.links && isLiveLayersUrl(layers.toStdString(), false))
 			scene.layersUrl = layers;
-		l.verticalScenes.push_back(scene);
+		l.scenes.push_back(scene);
+
+		const QJsonObject vs = s["vertical"].toObject();
+		if (vs.isEmpty())
+			continue;
+		LayoutVerticalScene vertical;
+		vertical.id = scene.id;
+		vertical.templateId = scene.templateId;
+		vertical.arranged = vs["arranged"].toBool(false);
+		vertical.items = parseItems(vs["items"].toArray(), l.links, true, scene.id);
+		vertical.cameras = parseCameras(vs["cameras"].toArray(), true);
+		const QString vlayers = vs["layersUrl"].toString();
+		if (l.links && isLiveLayersUrl(vlayers.toStdString(), true))
+			vertical.layersUrl = vlayers;
+		l.verticalScenes.push_back(vertical);
 	}
 }
 
@@ -168,15 +217,19 @@ bool parseLayout(const QByteArray &json, Layout &out)
 		item.id = ov["id"].toString();
 		if (!validId(item.id))
 			continue;
-		const auto kind = parseOverlayKind(ov["kind"].toString().toStdString());
-		if (!kind)
+		// a kind this plugin has no name for is still a BluFox page: placed as "other"
+		static const QRegularExpression kindRe(QStringLiteral("^[a-z]{2,20}$"));
+		const QString kindId = ov["kind"].toString();
+		if (!kindRe.match(kindId).hasMatch() || kindId == QLatin1String("other"))
 			continue;
+		const auto kind = parseOverlayKind(kindId.toStdString());
 		bool duplicate = false;
 		for (const LayoutOverlay &seen : l.overlays)
 			duplicate = duplicate || seen.id == item.id;
 		if (duplicate)
 			continue;
-		item.kind = *kind;
+		item.kind = kind.value_or(OverlayKind::Other);
+		item.kindId = kindId;
 		item.name = cleanName(ov["name"].toString());
 		item.enabled = ov["enabled"].toBool(true);
 		item.combinedChat = item.kind == OverlayKind::Chat && ov["combinedChat"].toBool(false);
@@ -185,7 +238,7 @@ bool parseLayout(const QByteArray &json, Layout &out)
 			item.url = url;
 		l.overlays.push_back(item);
 	}
-	parseVertical(o, l);
+	parseScenes(o, l);
 	out = l;
 	return true;
 }
@@ -211,6 +264,48 @@ const LayoutOverlay *findOverlay(const Layout &layout, const QString &id)
 		if (o.id == id)
 			return &o;
 	return nullptr;
+}
+
+std::optional<SceneLayoutIn> sceneLayoutIn(const LayoutScene &scene)
+{
+	const auto tpl = parseTemplateId(scene.templateId.toStdString());
+	if (!tpl)
+		return std::nullopt;
+	SceneLayoutIn in;
+	in.id = scene.id.toStdString();
+	in.tpl = *tpl;
+	for (const LayoutSceneItem &i : scene.items) {
+		SceneItemIn item;
+		item.overlayId = i.overlayId.toStdString();
+		item.box = i.box;
+		item.rotation = i.rotation;
+		item.opacity = i.opacity;
+		item.hidden = i.hidden;
+		item.z = i.z;
+		item.hasUrl = !i.url.isEmpty();
+		in.items.push_back(item);
+	}
+	in.cameras.assign(scene.cameras.begin(), scene.cameras.end());
+	in.hasLayers = !scene.layersUrl.isEmpty();
+	return in;
+}
+
+const LayoutScene *findScene(const Layout &layout, SceneTemplate tpl)
+{
+	for (const LayoutScene &s : layout.scenes)
+		if (parseTemplateId(s.templateId.toStdString()) == tpl)
+			return &s;
+	return nullptr;
+}
+
+QString sceneItemUrl(const Layout &layout, const QString &sceneId, const QString &overlayId)
+{
+	for (const LayoutScene &s : layout.scenes)
+		if (s.id == sceneId)
+			for (const LayoutSceneItem &i : s.items)
+				if (i.overlayId == overlayId)
+					return i.url;
+	return QString();
 }
 
 VerticalSceneIn verticalSceneIn(const LayoutVerticalScene &scene)

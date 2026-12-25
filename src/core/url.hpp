@@ -45,6 +45,10 @@ const std::vector<std::string> &imageAllowlist();
 // "product=live", no fragment. Anything else never goes into OBS.
 bool isLiveOverlayUrl(std::string_view url);
 
+// One scene's page of an overlay (/o/<token>?scene=<id>, optionally with
+// product=live): the box where that scene puts it. No other query fields.
+bool isLiveSceneOverlayUrl(std::string_view url);
+
 // The vertical picture's page of an overlay (/o/<token>?scene=<id>&format=vertical,
 // optionally with product=live): only these query fields, format=vertical required.
 bool isLiveVerticalOverlayUrl(std::string_view url);
