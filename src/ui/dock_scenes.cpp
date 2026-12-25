@@ -145,14 +145,15 @@ QWidget *BluFoxDock::buildScenesPage()
 	scenesCard_ = new QFrame(content);
 	scenesCard_->setObjectName(QStringLiteral("card"));
 	auto *sc = new QVBoxLayout(scenesCard_);
-	sc->setContentsMargins(16, 16, 16, 16);
-	sc->setSpacing(8);
+	sc->setContentsMargins(14, 12, 14, 14);
+	sc->setSpacing(3);
 	scenesCardTitle_ = makeLabel(QString(), "emptyTitle", scenesCard_, true);
 	scenesCardText_ = makeLabel(QString(), "emptyText", scenesCard_, true);
 	scenesBuild_ = makeButton(T("Menu.BuildScenes"), "secondary", 40, scenesCard_, QStringLiteral("layers"));
 	connect(scenesBuild_, &QPushButton::clicked, this, [this] { SceneBuilderDialog::showBuilder(window()); });
 	sc->addWidget(scenesCardTitle_);
 	sc->addWidget(scenesCardText_);
+	sc->addSpacing(7);
 	sc->addWidget(scenesBuild_, 0, Qt::AlignLeft);
 	scenesCard_->hide();
 	col->addWidget(scenesCard_);
@@ -341,8 +342,7 @@ void BluFoxDock::refreshOverlays()
 		name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 		rl->addWidget(name, 1);
 		auto *sw = new Switch(row);
-		sw->setColors(colors_.ember, colors_.dark ? QColor(0x4a, 0x4f, 0x5e) : colors_.buttonBorder,
-			      colors_.focus);
+		styleSwitch(sw, colors_);
 		sw->setChecked(i.visible);
 		sw->setAccessibleName(T("Scenes.ShowItem").arg(i.name));
 		sw->setToolTip(T("Scenes.ShowItem.Tip").arg(i.name, scene));

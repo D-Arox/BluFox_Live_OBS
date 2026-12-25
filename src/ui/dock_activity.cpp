@@ -120,13 +120,14 @@ QWidget *BluFoxDock::buildActivityPage()
 	activityEmpty_ = new QFrame(content);
 	activityEmpty_->setObjectName(QStringLiteral("card"));
 	auto *ec = new QVBoxLayout(activityEmpty_);
-	ec->setContentsMargins(16, 18, 16, 18);
-	ec->setSpacing(8);
+	ec->setContentsMargins(14, 12, 14, 14);
+	ec->setSpacing(3);
 	activityEmptyTitle_ = makeLabel(QString(), "emptyTitle", activityEmpty_, true);
 	activityEmptyText_ = makeLabel(QString(), "emptyText", activityEmpty_, true);
 	activityAction_ = makeButton(QString(), "secondary", 38, activityEmpty_);
 	ec->addWidget(activityEmptyTitle_);
 	ec->addWidget(activityEmptyText_);
+	ec->addSpacing(7);
 	ec->addWidget(activityAction_, 0, Qt::AlignLeft);
 	connect(activityAction_, &QPushButton::clicked, this, &BluFoxDock::signIn);
 	col->addWidget(activityEmpty_);
@@ -389,6 +390,11 @@ void BluFoxDock::refreshActivity()
 					     .arg(dot.name(), state.toHtmlEscaped()));
 		queueState_->setProperty("playing", playing && !view.paused);
 		repolish(queueState_);
+		// The coral wash and line only while an alert plays; idle, the card is quiet.
+		if (queueCard_->property("playing").toBool() != playing) {
+			queueCard_->setProperty("playing", playing);
+			repolish(queueCard_);
+		}
 		queueWaiting_->setText(view.waiting > 0 ? T("Activity.Waiting").arg(view.waiting) : QString());
 		QString label;
 		if (playing)
@@ -400,8 +406,8 @@ void BluFoxDock::refreshActivity()
 		queueProgress_->setVisible(playing);
 		queueSkip_->setVisible(playing);
 		queuePause_->setText(view.paused ? T("Activity.ResumeQueue") : T("Activity.PauseQueue"));
-		queuePause_->setIcon(
-			lineIconSet(view.paused ? QStringLiteral("play") : QStringLiteral("pause"), colors_.text2));
+		setButtonIcon(queuePause_, view.paused ? QStringLiteral("play") : QStringLiteral("pause"),
+			      colors_.text2);
 		describe(queuePause_, queuePause_->text(),
 			 view.paused ? T("Activity.ResumeQueue.Tip") : T("Activity.PauseQueue.Tip"));
 		if (playing && !progressTimer_.isActive())

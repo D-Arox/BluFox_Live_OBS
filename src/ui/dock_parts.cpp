@@ -12,14 +12,14 @@ CheckRow::CheckRow(QWidget *parent) : QFrame(parent)
 {
 	setObjectName(QStringLiteral("checkRow"));
 	grid_ = new QGridLayout(this);
-	grid_->setContentsMargins(12, 10, 10, 10);
+	grid_->setContentsMargins(12, 7, 10, 7);
 	grid_->setHorizontalSpacing(10);
-	grid_->setVerticalSpacing(8);
+	grid_->setVerticalSpacing(6);
 	mark_ = new QLabel(this);
 	mark_->setFixedSize(22, 22);
-	grid_->addWidget(mark_, 0, 0, 2, 1, Qt::AlignTop);
+	grid_->addWidget(mark_, 0, 0, 1, 1, Qt::AlignVCenter);
 	auto *texts = new QVBoxLayout();
-	texts->setSpacing(2);
+	texts->setSpacing(1);
 	title_ = makeLabel(QString(), "checkTitle", this, true);
 	text_ = makeLabel(QString(), "checkText", this, true);
 	texts->addWidget(title_);

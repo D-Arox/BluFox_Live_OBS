@@ -122,3 +122,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for code style and pull requests.
 ## License
 
 GPL-2.0-or-later. See [LICENSE](LICENSE).
+
+The dock uses the fonts Inter (© The Inter Project Authors) and Space Grotesk (© The Space Grotesk Project Authors),
+both under the SIL Open Font License 1.1. They ship in `data/fonts` with their licence texts and are used only inside
+the dock; OBS's own font is never changed.

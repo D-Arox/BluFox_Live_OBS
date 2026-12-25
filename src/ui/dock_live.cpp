@@ -113,6 +113,7 @@ QWidget *BluFoxDock::buildLivePage()
 	connect(wideChatHead_, &SectionHead::linkClicked, this, [this] { ChatWindow::showWindow(this); });
 	wideChat_ = new ChatPanel(ChatPanel::Mode::Column, rightCol_);
 	wideChat_->setObjectName(QStringLiteral("wideChat"));
+	wideChat_->setAttribute(Qt::WA_StyledBackground, true);
 	wideChat_->setMinimumHeight(140);
 	connect(wideChat_, &ChatPanel::connectRequested, this, &BluFoxDock::signIn);
 	// Room left over goes to the chat, or below everything when there is none.
@@ -276,8 +277,8 @@ void BluFoxDock::buildBefore(QWidget *host, QVBoxLayout *col)
 	emptyCard_ = new QFrame(host);
 	emptyCard_->setObjectName(QStringLiteral("card"));
 	auto *ec = new QVBoxLayout(emptyCard_);
-	ec->setContentsMargins(16, 18, 16, 18);
-	ec->setSpacing(8);
+	ec->setContentsMargins(14, 12, 14, 14);
+	ec->setSpacing(3);
 	emptyTitle_ = makeLabel(QString(), "emptyTitle", emptyCard_, true);
 	emptyText_ = makeLabel(QString(), "emptyText", emptyCard_, true);
 	ec->addWidget(emptyTitle_);
@@ -1381,7 +1382,7 @@ void BluFoxDock::refreshNotice(const QVector<OutputStatus> &statuses)
 		if (a.tone[0] != '\0')
 			setTone(b, a.tone);
 		if (!a.icon.isEmpty())
-			b->setIcon(lineIconSet(a.icon, colors_.text));
+			setButtonIcon(b, a.icon, colors_.text);
 		auto run = a.run;
 		connect(b, &QPushButton::clicked, this, [run] {
 			// A copy: the action usually refreshes the dock, which rebuilds
@@ -1550,8 +1551,7 @@ BluFoxDock::Row &BluFoxDock::rowFor(const QString &key)
 	// A health line or a problem in a narrow dock: two lines, never cut off.
 	r.row->setSubWraps(true);
 	r.toggle = new Switch(r.row);
-	r.toggle->setColors(colors_.ember, colors_.dark ? QColor(0x4a, 0x4f, 0x5e) : colors_.buttonBorder,
-			    colors_.focus);
+	styleSwitch(r.toggle, colors_);
 	r.fix = makeButton(T("Dock.Fix"), "secondary", 34, r.row);
 	r.row->right()->addWidget(r.fix);
 	r.row->right()->addWidget(r.toggle);

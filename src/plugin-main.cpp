@@ -38,10 +38,12 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "ui/i18n.hpp"
 #include "ui/quick_runner.hpp"
 #include "ui/settings_dialog.hpp"
+#include "ui/theme.hpp"
 #include "ui/wizard.hpp"
 
 #include <QAction>
 #include <QDockWidget>
+#include <QFileInfo>
 #include <QMainWindow>
 #include <QPointer>
 #include <QTimer>
@@ -199,6 +201,11 @@ void onFrontendEvent(enum obs_frontend_event event, void *)
 
 bool obs_module_load(void)
 {
+	// The dock's own fonts (Inter, Space Grotesk), before the dock is made.
+	if (char *font = obs_module_file("fonts/Inter-Regular.ttf")) {
+		loadBrandFonts(QFileInfo(QString::fromUtf8(font)).absolutePath());
+		bfree(font);
+	}
 	HttpClient::instance().start();
 	secrets::Worker::instance().start();
 	Config::instance().load();

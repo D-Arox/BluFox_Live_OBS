@@ -172,6 +172,20 @@ void Switch::setColors(const QColor &on, const QColor &off, const QColor &focus)
 	update();
 }
 
+void Switch::setOffLook(const QColor &ring, const QColor &knob)
+{
+	ring_ = ring;
+	knobOff_ = knob.isValid() ? knob : QColor(Qt::white);
+	update();
+}
+
+void Switch::setTrackSize(const QSize &size)
+{
+	track_ = size;
+	updateGeometry();
+	update();
+}
+
 void Switch::nextCheckState()
 {
 	QCheckBox::nextCheckState();
@@ -218,27 +232,40 @@ void Switch::paintEvent(QPaintEvent *)
 {
 	QPainter p(this);
 	p.setRenderHint(QPainter::Antialiasing);
-	const QRectF track(2, 2, 44, 26);
+	const QRectF track(2, 2, track_.width(), track_.height());
+	const qreal radius = track.height() / 2.0;
 	if (keyFocus_.shows(this)) {
 		p.setPen(QPen(focus_, 2));
 		p.setBrush(Qt::NoBrush);
-		p.drawRoundedRect(track.adjusted(-1.5, -1.5, 1.5, 1.5), 14.5, 14.5);
+		p.drawRoundedRect(track.adjusted(-1.5, -1.5, 1.5, 1.5), radius + 1.5, radius + 1.5);
 	}
-	QColor fill = off_;
-	if (pos_ > 0.0) {
-		const float t = static_cast<float>(pos_);
-		fill = QColor::fromRgbF(off_.redF() + (on_.redF() - off_.redF()) * t,
-					off_.greenF() + (on_.greenF() - off_.greenF()) * t,
-					off_.blueF() + (on_.blueF() - off_.blueF()) * t);
-	}
-	if (!isEnabled())
+	const auto blend = [](const QColor &a, const QColor &b, qreal t) {
+		const float f = static_cast<float>(t);
+		return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * f,
+					a.greenF() + (b.greenF() - a.greenF()) * f,
+					a.blueF() + (b.blueF() - a.blueF()) * f);
+	};
+	QColor fill = pos_ > 0.0 ? blend(off_, on_, pos_) : off_;
+	QColor knob = pos_ > 0.0 ? blend(knobOff_, QColor(Qt::white), pos_) : knobOff_;
+	if (!isEnabled()) {
 		fill.setAlphaF(0.5f);
-	p.setPen(Qt::NoPen);
+		knob.setAlphaF(0.6f);
+	}
 	p.setBrush(fill);
-	p.drawRoundedRect(track, 13, 13);
-	const qreal x = track.left() + 3 + (track.width() - 26) * pos_;
-	p.setBrush(Qt::white);
-	p.drawEllipse(QRectF(x, track.top() + 3, 20, 20));
+	if (ring_.isValid() && pos_ < 1.0) {
+		QColor ring = ring_;
+		ring.setAlphaF(static_cast<float>(ring_.alphaF() * (1.0 - pos_)));
+		p.setPen(QPen(ring, 1));
+		p.drawRoundedRect(track.adjusted(0.5, 0.5, -0.5, -0.5), radius - 0.5, radius - 0.5);
+	} else {
+		p.setPen(Qt::NoPen);
+		p.drawRoundedRect(track, radius, radius);
+	}
+	const qreal knobSize = track.height() - 6;
+	const qreal x = track.left() + 3 + (track.width() - knobSize - 6) * pos_;
+	p.setPen(Qt::NoPen);
+	p.setBrush(knob);
+	p.drawEllipse(QRectF(x, track.top() + 3, knobSize, knobSize));
 }
 
 // ---------------------------------------------------------------------------

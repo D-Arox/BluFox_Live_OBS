@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Colours, type and the style sheets of the dock, setup and Settings.
 //
-// All neutrals come from the active OBS theme's palette (Yami, Acri, Classic,
-// Rachni, light or dark). Only the ember accent (the one primary button), the
-// live red and the state colours are ours; every text pair is kept at 4.5:1
-// or better, state dots at 3:1. Light OBS themes get darker state colours.
-//
-// Type: three sizes in the dock. 30 px for the state, 15 px for names and
-// buttons, 13 px for sublines, nothing smaller.
+// The dock, its chat window and its mini bar are a branded panel: they use the
+// BluFox Live look (brandColors(), the tokens in core/brand.hpp, Inter and
+// Space Grotesk) whatever the OBS theme is. Setup, Settings and the scene
+// builder take their neutrals from the active OBS theme's palette
+// (themeColors()); there only the ember accent, the live red and the state
+// colours are ours. Every text pair is kept at 4.5:1 or better, state dots at
+// 3:1. Light OBS themes get darker state colours.
 #pragma once
 
 #include "../core/contrast.hpp"
@@ -15,6 +15,7 @@
 #include "../core/status.hpp"
 
 #include <QColor>
+#include <QFont>
 #include <QIcon>
 #include <QPalette>
 #include <QPixmap>
@@ -46,9 +47,33 @@ struct ThemeColors {
 	QColor liveSub;  // the band's subline while live
 	QColor danger;   // the filled "End stream" in the confirm sheet
 	QColor onDanger; // white
+
+	// Set by brandColors() only; themeColors() fills them from the above.
+	bool brand = false;
+	QColor overlay;
+	QColor lineDefault; // buttons, pills, fields
+	QColor lineStrong;
+	QColor hover;     // the hover wash
+	QColor liveRed;   // the LIVE dot
+	QColor liveText;  // LIVE and the time while live
+	QColor liveTime;  // the running time in the LIVE pill
+	QColor switchOff; // a switch that is off: fill, ring, knob
+	QColor switchRing;
+	QColor switchKnobOff;
 };
 
+// Colours from the OBS theme's palette (setup, Settings, scene builder).
 ThemeColors themeColors(const QPalette &palette);
+// The BluFox Live look (the dock, its chat window and mini bar).
+ThemeColors brandColors();
+
+// Adds the fonts in 'dir' (data/fonts: Inter, Space Grotesk) to the
+// application's font database, for the dock only; OBS's own font is never
+// changed. Call once, after OBS has made its QApplication.
+void loadBrandFonts(const QString &dir);
+// Inter at 'px' logical pixels (fractions kept, e.g. 12.5) and 'weight'
+// (400 to 700); 'display' gives Space Grotesk for large headings.
+QFont brandFont(qreal px, int weight, bool display = false);
 
 QColor stateColor(const ThemeColors &c, OutputState state);
 QString stateText(OutputState state);
