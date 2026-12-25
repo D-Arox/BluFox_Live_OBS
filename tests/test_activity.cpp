@@ -113,7 +113,14 @@ int main()
 	CHECK_EQ(int(r.moments().size()), 2);
 	CHECK_EQ(r.moments()[0].positionSeconds, 6002);
 	CHECK_EQ(r.moments()[1].kind, std::string("marker"));
+	r.clip(1000000 + 7000000, "Clip");
+	CHECK_EQ(int(r.moments().size()), 3);
+	CHECK_EQ(r.moments()[2].kind, std::string("clip"));
+	CHECK_EQ(r.moments()[2].positionSeconds, 7000);
+	CHECK_EQ(r.momentAt(r.moments()[2]), int64_t(1000000 + 7000000));
 	r.end(1000000 + 13260000);
+	r.clip(1000000 + 14000000, "late"); // after the end: not kept
+	CHECK_EQ(int(r.moments().size()), 3);
 	CHECK(r.ended() && !r.active());
 	CHECK_EQ(r.seconds(), 13260);
 	r.viewers(5000); // after the end: not counted

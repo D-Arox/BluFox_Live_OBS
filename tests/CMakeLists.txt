@@ -81,6 +81,15 @@ if(Qt6Core_FOUND)
   target_include_directories(test_layout PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src/scenes)
   target_link_libraries(test_layout PRIVATE blufox_core Qt6::Core)
   add_test(NAME test_layout COMMAND test_layout)
+
+  # The dock routes' bodies and answers (QJsonDocument as well).
+  add_executable(test_dock_routes test_dock_routes.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/net/dock_routes.cpp)
+  target_include_directories(test_dock_routes PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src/net)
+  target_link_libraries(test_dock_routes PRIVATE blufox_core Qt6::Core)
+  add_test(NAME test_dock_routes COMMAND test_dock_routes)
 else()
-  message(WARNING "Qt6 Core not found: test_config (settings round trip) and test_layout are not built")
+  message(
+    WARNING
+    "Qt6 Core not found: test_config (settings round trip), test_layout and test_dock_routes are not built"
+  )
 endif()

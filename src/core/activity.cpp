@@ -204,6 +204,17 @@ void StreamRecap::marker(int64_t positionSeconds, const std::string &label)
 	moments_.push_back(m);
 }
 
+void StreamRecap::clip(int64_t nowMs, const std::string &label)
+{
+	if (!active())
+		return;
+	Moment m;
+	m.kind = "clip";
+	m.title = label;
+	m.positionSeconds = nowMs > startedAt_ ? (nowMs - startedAt_) / 1000 : 0;
+	moments_.push_back(m);
+}
+
 int64_t StreamRecap::seconds() const
 {
 	if (startedAt_ <= 0)
