@@ -454,6 +454,8 @@ void BluFoxDock::refreshChecks()
 				parts << T("Scenes.New.Added").arg(T(k));
 			for (const QString &k : r.removed)
 				parts << T("Scenes.New.Removed").arg(T(k));
+			if (r.vertical != 0)
+				parts << T(r.vertical > 0 ? "Scenes.New.VerticalOn" : "Scenes.New.VerticalOff");
 			const QString text = parts.isEmpty() ? T("Scenes.New.Same") : parts.join(QStringLiteral(", "));
 			scenesCheck_->set("todo", countText(qMax(1, changed), "Home.Changes.One", "Home.Changes.Many"),
 					  text, colors_);

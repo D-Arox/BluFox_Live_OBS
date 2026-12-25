@@ -29,6 +29,7 @@ add_library(
   ${CORE_DIR}/update.cpp
   ${CORE_DIR}/url.cpp
   ${CORE_DIR}/version.cpp
+  ${CORE_DIR}/vertical_plan.cpp
 )
 target_include_directories(blufox_core PUBLIC ${CORE_DIR})
 
@@ -60,6 +61,7 @@ set(
   test_quick_actions
   test_health
   test_activity
+  test_vertical_plan
 )
 foreach(_test IN LISTS _tests)
   add_executable(${_test} ${_test}.cpp)

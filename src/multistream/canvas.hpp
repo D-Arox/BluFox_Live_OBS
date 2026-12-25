@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Other canvases (for example a vertical canvas from another plugin) that an
-// output can stream instead of the main one. Uses the libobs canvas API from
-// OBS 31.1 on; with older libobs headers only the main canvas exists.
+// Other canvases (BluFox's own vertical canvas, or one from another plugin) that
+// an output can stream instead of the main one. Uses the libobs canvas API from
+// OBS 31.1 on; before that, BluFox's vertical picture (a view with its own
+// video output, scenes/vertical_canvas.hpp) is the only other one.
 #pragma once
 
 #include <obs.h>
@@ -41,6 +42,7 @@ public:
 
 private:
 	void *canvas_ = nullptr; // obs_canvas_t * with OBS >= 31.1
+	bool view_ = false;      // the vertical picture's view (OBS before 31.1)
 };
 
 } // namespace blufox

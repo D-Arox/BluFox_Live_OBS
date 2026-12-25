@@ -129,7 +129,9 @@ struct ApplyReport {
 	int linksUpdated = 0;
 	int scenes = 0;                // builder scenes found
 	QVector<SceneReport> perScene; // in OBS's scene order
-	bool changes() const { return !added.isEmpty() || !removed.isEmpty() || repositioned > 0; }
+	// The vertical picture: 1 it would be turned on, -1 off, 0 no change (scenes/vertical_canvas.hpp).
+	int vertical = 0;
+	bool changes() const { return !added.isEmpty() || !removed.isEmpty() || repositioned > 0 || vertical != 0; }
 };
 
 // Dry run (dryRun = true) tells what would change; otherwise it changes it.

@@ -45,6 +45,14 @@ const std::vector<std::string> &imageAllowlist();
 // "product=live", no fragment. Anything else never goes into OBS.
 bool isLiveOverlayUrl(std::string_view url);
 
+// The vertical picture's page of an overlay (/o/<token>?scene=<id>&format=vertical,
+// optionally with product=live): only these query fields, format=vertical required.
+bool isLiveVerticalOverlayUrl(std::string_view url);
+
+// A scene's own-layers page (/o/layers/<workspace>/<signature>?scene=<id>[&format=vertical]).
+// 'vertical': format=vertical is required; otherwise it must not be there.
+bool isLiveLayersUrl(std::string_view url, bool vertical);
+
 // The BluFox token may only ever be sent to a URL on blufoxAllowlist(). The
 // HTTP client refuses any request with a token to anywhere else.
 bool mayCarryBluFoxToken(std::string_view url);

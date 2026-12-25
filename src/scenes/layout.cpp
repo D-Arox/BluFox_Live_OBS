@@ -9,6 +9,9 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 
+#include <algorithm>
+#include <cmath>
+
 namespace blufox {
 
 namespace {
@@ -47,6 +50,90 @@ QString isoTime(const QJsonValue &v)
 		return QString();
 	const QDateTime t = QDateTime::fromString(v.toString(), Qt::ISODateWithMs);
 	return t.isValid() ? v.toString() : QString();
+}
+
+double number(const QJsonValue &v, double min, double max, double fallback)
+{
+	if (!v.isDouble())
+		return fallback;
+	const double d = v.toDouble();
+	return std::isfinite(d) ? std::clamp(d, min, max) : fallback;
+}
+
+const QRegularExpression &sceneIdRe()
+{
+	static const QRegularExpression re(QStringLiteral("^(?:game|chatting|starting|brb|ending|c-[a-z0-9]{1,16})$"));
+	return re;
+}
+
+// scenes[].vertical and vertical.on: links only when the server handed out links
+// and they are the vertical pages of BluFox Live; a camera's crop only when usable.
+void parseVertical(const QJsonObject &o, Layout &l)
+{
+	const QJsonObject v = o["vertical"].toObject();
+	l.verticalOn = v["on"].toBool(false);
+	const QJsonArray scenes = o["scenes"].toArray();
+	for (const QJsonValue &sv : scenes) {
+		if (l.verticalScenes.size() >= 20)
+			break;
+		const QJsonObject s = sv.toObject();
+		const QJsonObject vs = s["vertical"].toObject();
+		if (vs.isEmpty())
+			continue;
+		LayoutVerticalScene scene;
+		scene.id = s["id"].toString();
+		if (!sceneIdRe().match(scene.id).hasMatch())
+			continue;
+		bool seen = false;
+		for (const LayoutVerticalScene &x : l.verticalScenes)
+			seen = seen || x.id == scene.id;
+		if (seen)
+			continue;
+		const QString tpl = s["template"].toString();
+		if (parseTemplateId(tpl.toStdString()))
+			scene.templateId = tpl;
+		scene.arranged = vs["arranged"].toBool(false);
+		for (const QJsonValue &iv : vs["items"].toArray()) {
+			if (scene.items.size() >= 40)
+				break;
+			const QJsonObject io = iv.toObject();
+			LayoutVerticalItem item;
+			item.overlayId = io["overlayId"].toString();
+			if (!validId(item.overlayId))
+				continue;
+			item.hidden = io["hidden"].toBool(false);
+			item.z = int(number(io["z"], 0, 1000, scene.items.size()));
+			const QString url = io["url"].toString();
+			if (l.links && isLiveVerticalOverlayUrl(url.toStdString()))
+				item.url = url;
+			scene.items.push_back(item);
+		}
+		for (const QJsonValue &cv : vs["cameras"].toArray()) {
+			if (scene.cameras.size() >= 2)
+				break;
+			const QJsonObject co = cv.toObject();
+			VerticalCameraIn cam;
+			cam.rect = Rect{number(co["x"], -kVerticalWidth, kVerticalWidth, 0),
+					number(co["y"], -kVerticalHeight, kVerticalHeight, 0),
+					number(co["width"], 16, kVerticalWidth, 0),
+					number(co["height"], 16, kVerticalHeight, 0)};
+			if (cam.rect.empty())
+				continue;
+			const QJsonObject crop = co["crop"].toObject();
+			if (crop["width"].isDouble() && crop["height"].isDouble()) {
+				cam.hasCrop = true;
+				cam.crop.w = number(crop["width"], 1, 100, 100);
+				cam.crop.h = number(crop["height"], 1, 100, 100);
+				cam.crop.x = number(crop["x"], 0, 100 - cam.crop.w, 0);
+				cam.crop.y = number(crop["y"], 0, 100 - cam.crop.h, 0);
+			}
+			scene.cameras.push_back(cam);
+		}
+		const QString layers = vs["layersUrl"].toString();
+		if (l.links && isLiveLayersUrl(layers.toStdString(), true))
+			scene.layersUrl = layers;
+		l.verticalScenes.push_back(scene);
+	}
 }
 
 } // namespace
@@ -98,6 +185,7 @@ bool parseLayout(const QByteArray &json, Layout &out)
 			item.url = url;
 		l.overlays.push_back(item);
 	}
+	parseVertical(o, l);
 	out = l;
 	return true;
 }
@@ -122,6 +210,31 @@ const LayoutOverlay *findOverlay(const Layout &layout, const QString &id)
 	for (const LayoutOverlay &o : layout.overlays)
 		if (o.id == id)
 			return &o;
+	return nullptr;
+}
+
+VerticalSceneIn verticalSceneIn(const LayoutVerticalScene &scene)
+{
+	VerticalSceneIn in;
+	in.tpl = parseTemplateId(scene.templateId.toStdString());
+	for (const LayoutVerticalItem &i : scene.items) {
+		VerticalItemIn item;
+		item.overlayId = i.overlayId.toStdString();
+		item.hidden = i.hidden;
+		item.z = i.z;
+		item.hasUrl = !i.url.isEmpty();
+		in.items.push_back(item);
+	}
+	in.cameras.assign(scene.cameras.begin(), scene.cameras.end());
+	in.hasLayers = !scene.layersUrl.isEmpty();
+	return in;
+}
+
+const LayoutVerticalScene *findVerticalScene(const Layout &layout, SceneTemplate tpl)
+{
+	for (const LayoutVerticalScene &s : layout.verticalScenes)
+		if (parseTemplateId(s.templateId.toStdString()) == tpl)
+			return &s;
 	return nullptr;
 }
 

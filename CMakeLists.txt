@@ -75,6 +75,7 @@ target_sources(
     src/core/update.cpp
     src/core/url.cpp
     src/core/version.cpp
+    src/core/vertical_plan.cpp
     src/secrets/credential_store_common.cpp
     src/secrets/secret_worker.cpp
     src/net/http_client.cpp
@@ -94,6 +95,7 @@ target_sources(
     src/scenes/obs_scenes.cpp
     src/scenes/scene_snapshots.cpp
     src/scenes/scene_sync.cpp
+    src/scenes/vertical_canvas.cpp
     src/ui/theme.cpp
     src/ui/controls.cpp
     src/ui/widgets.cpp
