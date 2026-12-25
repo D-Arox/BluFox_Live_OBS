@@ -197,6 +197,93 @@ bool isLiveOverlayUrl(std::string_view url)
 	return true;
 }
 
+namespace {
+
+bool idChars(std::string_view s, size_t min, size_t max)
+{
+	if (s.size() < min || s.size() > max)
+		return false;
+	for (char c : s)
+		if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' ||
+		      c == '_'))
+			return false;
+	return true;
+}
+
+bool sceneId(std::string_view v)
+{
+	if (v == "game" || v == "chatting" || v == "starting" || v == "brb" || v == "ending")
+		return true;
+	if (v.size() < 3 || v.size() > 18 || v.substr(0, 2) != "c-")
+		return false;
+	for (char c : v.substr(2))
+		if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')))
+			return false;
+	return true;
+}
+
+// The query of a scene page: product=live, scene=<id> and format=vertical, each at most
+// once and nothing else; scene is required, format=vertical as asked.
+bool sceneQuery(std::string_view query, bool vertical)
+{
+	bool scene = false, format = false, product = false;
+	size_t start = 0;
+	while (start <= query.size()) {
+		size_t end = query.find('&', start);
+		if (end == std::string_view::npos)
+			end = query.size();
+		const std::string_view part = query.substr(start, end - start);
+		if (part == "product=live" && !product)
+			product = true;
+		else if (part == "format=vertical" && !format)
+			format = true;
+		else if (part.substr(0, 6) == "scene=" && !scene && sceneId(part.substr(6)))
+			scene = true;
+		else
+			return false;
+		start = end + 1;
+	}
+	return scene && format == vertical;
+}
+
+bool livePage(std::string_view url, ParsedUrl *out)
+{
+	if (url.size() > 512 || url.find('#') != std::string_view::npos)
+		return false;
+	if (!isAllowedHttpsUrl(url, blufoxAllowlist()))
+		return false;
+	*out = parseUrl(url);
+	return out->ok;
+}
+
+} // namespace
+
+bool isLiveVerticalOverlayUrl(std::string_view url)
+{
+	ParsedUrl u;
+	if (!livePage(url, &u) || !sceneQuery(u.query, true))
+		return false;
+	constexpr std::string_view prefix = "/o/";
+	if (u.path.compare(0, prefix.size(), prefix) != 0)
+		return false;
+	return idChars(std::string_view(u.path).substr(prefix.size()), 20, 128);
+}
+
+bool isLiveLayersUrl(std::string_view url, bool vertical)
+{
+	ParsedUrl u;
+	if (!livePage(url, &u) || !sceneQuery(u.query, vertical))
+		return false;
+	constexpr std::string_view prefix = "/o/layers/";
+	if (u.path.compare(0, prefix.size(), prefix) != 0)
+		return false;
+	const std::string_view rest = std::string_view(u.path).substr(prefix.size());
+	const size_t slash = rest.find('/');
+	if (slash == std::string_view::npos)
+		return false;
+	return idChars(rest.substr(0, slash), 1, 40) && idChars(rest.substr(slash + 1), 16, 64);
+}
+
 IngestUrlStatus validateIngestUrl(std::string_view url, bool platformRequiresSecure)
 {
 	size_t start = 0;
