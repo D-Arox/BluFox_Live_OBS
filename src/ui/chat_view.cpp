@@ -3,6 +3,7 @@
 #include "dock_widgets.hpp"
 #include "i18n.hpp"
 
+#include "../core/brand.hpp"
 #include "../core/contrast.hpp"
 #include "../net/blufox_api.hpp"
 #include "../net/dock_routes.hpp"
@@ -176,8 +177,8 @@ ChatPanel::ChatPanel(Mode mode, QWidget *parent) : QWidget(parent), mode_(mode)
 	// Not connected: says what it would show and what it needs.
 	signedOut_ = new QWidget(stack_);
 	auto *so = new QVBoxLayout(signedOut_);
-	so->setContentsMargins(20, 28, 20, 32);
-	so->setSpacing(12);
+	so->setContentsMargins(16, 24, 16, 24);
+	so->setSpacing(6);
 	signedOutFox_ = new QLabel(signedOut_);
 	signedOutFox_->setFixedSize(44, 44);
 	so->addWidget(signedOutFox_);
@@ -195,8 +196,8 @@ ChatPanel::ChatPanel(Mode mode, QWidget *parent) : QWidget(parent), mode_(mode)
 	// Connected, quiet (or a state such as "BluFox isn't answering").
 	empty_ = new QWidget(stack_);
 	auto *em = new QVBoxLayout(empty_);
-	em->setContentsMargins(20, 36, 20, 40);
-	em->setSpacing(8);
+	em->setContentsMargins(16, 20, 16, 20);
+	em->setSpacing(3);
 	emptyTitle_ = makeLabel(T("Chat.Empty.Title"), "emptyTitle", empty_, true);
 	emptyText_ = makeLabel(T("Chat.Empty.Text"), "emptyText", empty_, true);
 	em->addWidget(emptyTitle_);
@@ -344,7 +345,12 @@ void ChatPanel::setMode(Mode mode)
 	mode_ = mode;
 	note_->setVisible(mode == Mode::Tab);
 	head_->setVisible(mode != Mode::Tab);
-	headTitle_->setVisible(mode == Mode::Column);
+	// In the wide dock the section head above says "Chat" already: the card
+	// keeps only the quiet note, as on the board.
+	headTitle_->setVisible(false);
+	head_->setMinimumHeight(mode == Mode::Column ? 0 : 44);
+	head_->layout()->setContentsMargins(mode == Mode::Column ? 12 : 16, mode == Mode::Column ? 8 : 0,
+					    mode == Mode::Column ? 12 : 8, mode == Mode::Column ? 6 : 0);
 	headNote_->setText(mode == Mode::Dock ? T("Chat.OnlyYouChat") : T("Chat.OnlyYouShort"));
 	options_->setVisible(mode == Mode::Dock);
 	refresh();
@@ -490,7 +496,9 @@ void ChatPanel::refresh()
 	const Rgb bg = toRgb(colors_.background);
 	QString html;
 	html.reserve(static_cast<qsizetype>(lines.size()) * 220);
-	html += QStringLiteral("<div style=\"font-size:14px;\">");
+	// The boards' chat: 13 px lines, names in their colour, the message a
+	// little softer than other text.
+	html += QStringLiteral("<div style=\"font-size:13px;\">");
 	namesById_.clear();
 	for (const ChatLine &l : lines) {
 		if ((filter_ == Filter::Twitch && l.platform != ChatPlatform::Twitch) ||
@@ -498,7 +506,7 @@ void ChatPanel::refresh()
 			continue;
 		if (l.deleted) {
 			html += QStringLiteral(
-					"<p style=\"margin:7px 14px 7px 41px; color:%1; font-style:italic;\">%2</p>")
+					"<p style=\"margin:3px 12px 3px 34px; color:%1; font-style:italic;\">%2</p>")
 					.arg(colors_.text3.name(), T("Chat.Deleted").toHtmlEscaped());
 			continue;
 		}
@@ -512,7 +520,11 @@ void ChatPanel::refresh()
 				nameColor = QColor(fixed.r, fixed.g, fixed.b);
 			}
 		}
-		const QString textColor = l.bot ? colors_.text2.name() : colors_.text.name();
+		const QString textColor =
+			l.bot ? colors_.text2.name()
+			      : (colors_.brand
+					 ? QColor(brand::kChatText.r, brand::kChatText.g, brand::kChatText.b).name()
+					 : colors_.text.name());
 		// Twitch lines can be moderated from the chat window: the line is an
 		// anchor that names its message (never followed, only hovered).
 		const QString id = QString::fromStdString(l.id);
@@ -525,10 +537,10 @@ void ChatPanel::refresh()
 						 : QString();
 		const QString close = moderatable ? QStringLiteral("</a>") : QString();
 		html += QStringLiteral(
-				"<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"margin:0 14px 0 14px;\">"
-				"<tr><td width=\"27\" valign=\"top\" style=\"padding-top:9px;\">"
-				"<img src=\"%1:%2\" width=\"18\" height=\"18\" alt=\"%3\"></td>"
-				"<td valign=\"top\" style=\"padding:7px 0 7px 0; line-height:145%;\">%8"
+				"<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"margin:0 12px 0 12px;\">"
+				"<tr><td width=\"22\" valign=\"top\" style=\"padding-top:4px;\">"
+				"<img src=\"%1:%2\" width=\"14\" height=\"14\" alt=\"%3\"></td>"
+				"<td valign=\"top\" style=\"padding:2px 0 2px 0; line-height:135%;\">%8"
 				"<span style=\"color:%4; font-weight:700;\">%5</span> "
 				"<span style=\"color:%6;\">%7</span>%9</td></tr></table>")
 				.arg(QLatin1String(kIconScheme), platformKey(l.platform), platformName(l.platform),

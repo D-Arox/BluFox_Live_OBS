@@ -627,8 +627,8 @@ void BluFoxDock::changeEvent(QEvent *event)
 
 void BluFoxDock::applyTheme()
 {
-	QPalette pal = parentWidget() ? parentWidget()->palette() : QApplication::palette();
-	const ThemeColors c = themeColors(pal);
+	// A branded panel: the BluFox Live look whatever the OBS theme is.
+	const ThemeColors c = brandColors();
 	if (colors_.ember.isValid() && c.background == colors_.background && c.text == colors_.text)
 		return;
 	colors_ = c;
@@ -667,28 +667,26 @@ void BluFoxDock::applyTheme()
 		r->setColors(c);
 	for (auto &entry : rows_) {
 		if (entry.second.toggle)
-			entry.second.toggle->setColors(c.ember, c.dark ? QColor(0x4a, 0x4f, 0x5e) : c.buttonBorder,
-						       c.focus);
+			styleSwitch(entry.second.toggle, c);
 	}
-	goLive_->setIcon(lineIconSet(QStringLiteral("radio"), c.onEmber));
-	goLive_->setIconSize(QSize(17, 17));
-	openChat_->setIcon(lineIconSet(QStringLiteral("chat"), c.text));
-	end_->setIcon(lineIconSet(QStringLiteral("stop"), c.bad));
-	postHighlights_->setIcon(lineIconSet(QStringLiteral("send"), c.onEmber));
-	fullRecap_->setIcon(lineIconSet(QStringLiteral("bars"), c.text));
-	switch_->setIcon(lineIconSet(QStringLiteral("redo"), c.onEmber));
-	scenesUpdate_->setIcon(lineIconSet(QStringLiteral("send"), c.onEmber));
-	scenesBuild_->setIcon(lineIconSet(QStringLiteral("layers"), c.text));
-	queueSkip_->setIcon(lineIconSet(QStringLiteral("skip"), c.text2));
-	queueTest_->setIcon(lineIconSet(QStringLiteral("zap"), c.text2));
-	momentScene_->setIcon(lineIconSet(QStringLiteral("redo"), c.onEmber));
-	momentShout_->setIcon(lineIconSet(QStringLiteral("megaphone"), c.text));
-	momentThank_->setIcon(lineIconSet(QStringLiteral("heart"), c.text));
-	momentFollowers_->setIcon(lineIconSet(QStringLiteral("shield"), c.text));
+	setButtonIcon(goLive_, QStringLiteral("radio"), c.onEmber, 17);
+	setButtonIcon(openChat_, QStringLiteral("chat"), c.text);
+	setButtonIcon(end_, QStringLiteral("stop"), c.bad);
+	setButtonIcon(postHighlights_, QStringLiteral("send"), c.onEmber);
+	setButtonIcon(fullRecap_, QStringLiteral("bars"), c.text);
+	setButtonIcon(switch_, QStringLiteral("redo"), c.onEmber);
+	setButtonIcon(scenesUpdate_, QStringLiteral("send"), c.onEmber);
+	setButtonIcon(scenesBuild_, QStringLiteral("layers"), c.text);
+	setButtonIcon(queueSkip_, QStringLiteral("skip"), c.text2);
+	setButtonIcon(queueTest_, QStringLiteral("zap"), c.text2);
+	setButtonIcon(momentScene_, QStringLiteral("redo"), c.onEmber);
+	setButtonIcon(momentShout_, QStringLiteral("megaphone"), c.text);
+	setButtonIcon(momentThank_, QStringLiteral("heart"), c.text);
+	setButtonIcon(momentFollowers_, QStringLiteral("shield"), c.text);
 	setIconButtonIcon(momentClose_, QStringLiteral("x"), c.text2, 14);
-	replaySave_->setIcon(lineIconSet(QStringLiteral("bookmark"), c.onEmber));
+	setButtonIcon(replaySave_, QStringLiteral("bookmark"), c.onEmber);
 	for (Switch *s : {replaySwitch_, replayClip_})
-		s->setColors(c.ember, c.dark ? QColor(0x4a, 0x4f, 0x5e) : c.buttonBorder, c.focus);
+		styleSwitch(s, c);
 	scenesDirty_ = true;
 	overlaysKey_.clear();
 	refresh();
@@ -829,7 +827,7 @@ void BluFoxDock::refreshSlim()
 	if (size_ != Size::Slim)
 		return;
 	const qint64 since = OutputManager::instance().liveSinceMs();
-	slimDot_->setColor(live_ ? QColor(0xff, 0x3b, 0x4a) : colors_.idle);
+	slimDot_->setColor(live_ ? colors_.liveRed : colors_.idle);
 	if (live_) {
 		const qint64 secs = since > 0 ? (QDateTime::currentMSecsSinceEpoch() - since) / 1000 : 0;
 		slimTime_->setText(
@@ -1011,8 +1009,7 @@ ChatDockWidget::ChatDockWidget(QWidget *parent) : QWidget(parent)
 
 void ChatDockWidget::applyTheme()
 {
-	QPalette pal = parentWidget() ? parentWidget()->palette() : QApplication::palette();
-	const ThemeColors c = themeColors(pal);
+	const ThemeColors c = brandColors();
 	if (colors_.ember.isValid() && c.background == colors_.background && c.text == colors_.text)
 		return;
 	colors_ = c;

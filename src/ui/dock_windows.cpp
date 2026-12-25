@@ -3,6 +3,7 @@
 #include "i18n.hpp"
 #include "quick_runner.hpp"
 
+#include "../core/brand.hpp"
 #include "../core/status.hpp"
 #include "../multistream/config.hpp"
 #include "../multistream/output_manager.hpp"
@@ -28,9 +29,10 @@ namespace {
 QPointer<ChatWindow> g_chatWindow;
 QPointer<MiniBar> g_miniBar;
 
+// The chat window and the mini bar are part of the dock: the BluFox Live look.
 ThemeColors appColors()
 {
-	return themeColors(QApplication::palette());
+	return brandColors();
 }
 
 } // namespace
@@ -287,9 +289,8 @@ void ChatWindow::applyTheme()
 	setStyleSheet(dockStyleSheet(colors_));
 	setIconButtonIcon(pin_, QStringLiteral("pin"), onTop_ ? colors_.emberText : colors_.text2);
 	setIconButtonIcon(send_, QStringLiteral("send"), colors_.onEmber, 16);
-	const QColor off = colors_.dark ? QColor(0x4a, 0x4f, 0x5e) : colors_.buttonBorder;
-	followers_->setColors(colors_.ember, off, colors_.focus);
-	emote_->setColors(colors_.ember, off, colors_.focus);
+	styleSwitch(followers_, colors_);
+	styleSwitch(emote_, colors_);
 	panel_->applyTheme(colors_);
 	refreshTools();
 }
@@ -340,8 +341,16 @@ MiniBar::MiniBar(QWidget *parent) : QWidget(parent, Qt::Tool | Qt::FramelessWind
 	lr->addWidget(dot_);
 	lr->addWidget(time_);
 	row->addWidget(live);
-	viewers_ = makeLabel(QString(), "miniViewers", this);
-	row->addWidget(viewers_);
+	auto *count = new QWidget(this);
+	auto *cr = new QHBoxLayout(count);
+	cr->setContentsMargins(0, 0, 0, 0);
+	cr->setSpacing(5);
+	viewersIcon_ = new QLabel(count);
+	viewersIcon_->setFixedSize(13, 13);
+	viewers_ = makeLabel(QString(), "miniViewers", count);
+	cr->addWidget(viewersIcon_);
+	cr->addWidget(viewers_);
+	row->addWidget(count);
 	auto *sep1 = new QFrame(this);
 	sep1->setObjectName(QStringLiteral("vline"));
 	sep1->setFixedSize(1, 24);
@@ -460,10 +469,11 @@ void MiniBar::refresh()
 			    : T("Dock.Offline"));
 	time_->setProperty("live", live);
 	repolish(time_);
-	dot_->setColor(live ? QColor(0xff, 0x3b, 0x4a) : colors_.idle);
+	dot_->setColor(live ? colors_.liveRed : colors_.idle);
 	const ChannelSummary &s = BluFoxApi::instance().summary();
 	const bool viewers = live && s.valid && s.viewers >= 0;
 	viewers_->setVisible(viewers);
+	viewersIcon_->setVisible(viewers);
 	if (viewers)
 		viewers_->setText(QLocale(QString::fromUtf8(obs_get_locale())).toString(s.viewers));
 	for (QToolButton *b : actionButtons_) {
@@ -484,6 +494,7 @@ void MiniBar::applyTheme()
 	colors_ = c;
 	setStyleSheet(dockStyleSheet(colors_));
 	fox_->setPixmap(foxMark(18, devicePixelRatioF()));
+	viewersIcon_->setPixmap(lineIcon(QStringLiteral("eye"), colors_.text3, 13, devicePixelRatioF()));
 	setIconButtonIcon(pin_, QStringLiteral("pin"), pin_->isChecked() ? colors_.emberText : colors_.text2);
 	setIconButtonIcon(close_, QStringLiteral("x"), colors_.text2);
 	refresh();
@@ -493,7 +504,7 @@ void MiniBar::paintEvent(QPaintEvent *)
 {
 	QPainter p(this);
 	p.setRenderHint(QPainter::Antialiasing);
-	p.setPen(QPen(colors_.buttonBorder, 1));
+	p.setPen(QPen(QColor(brand::kFrame.r, brand::kFrame.g, brand::kFrame.b), 1));
 	p.setBrush(colors_.background);
 	p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 14, 14);
 }

@@ -117,7 +117,9 @@ QWidget *BluFoxDock::sheetFrame(const QString &title, const QString &sub, QVBoxL
 	head->addWidget(back, 0, Qt::AlignTop);
 	auto *titles = new QVBoxLayout();
 	titles->setSpacing(3);
-	titles->addWidget(makeLabel(title, "pageTitle", content, true));
+	QLabel *heading = makeLabel(title, "pageTitle", content, true);
+	heading->setProperty("size", QStringLiteral("sheet"));
+	titles->addWidget(heading);
 	if (!sub.isEmpty()) {
 		auto *s = makeLabel(sub, "pageNote", content, true);
 		s->setObjectName(QStringLiteral("pageNote"));
@@ -362,8 +364,7 @@ void BluFoxDock::refreshActionSettings()
 		}
 	} else if (a == QuickAction::Clip) {
 		auto *sw = new Switch(editSettings_);
-		sw->setColors(colors_.ember, colors_.dark ? QColor(0x4a, 0x4f, 0x5e) : colors_.buttonBorder,
-			      colors_.focus);
+		styleSwitch(sw, colors_);
 		sw->setChecked(editLayout_.clip.alsoMarker);
 		sw->setAccessibleName(T("Actions.Clip.Marker"));
 		connect(sw, &Switch::clicked, this, [this](bool on) { editLayout_.clip.alsoMarker = on; });
@@ -746,8 +747,7 @@ QWidget *BluFoxDock::buildStreamInfoSheet()
 		b->setObjectName(QStringLiteral("platformToggle"));
 		b->setCheckable(true);
 		b->setCursor(Qt::PointingHandCursor);
-		b->setIcon(platformIcon(p));
-		b->setIconSize(QSize(18, 18));
+		setButtonIcon(b, platformIcon(p), 16);
 		b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
 		keyboardFocusRing(b);
 		connect(b, &QPushButton::toggled, this, [this] { refreshInfoButton(); });
@@ -1263,7 +1263,7 @@ void BluFoxDock::refreshRecordingSheet()
 		QPainter p(&dot);
 		p.setRenderHint(QPainter::Antialiasing);
 		p.setPen(Qt::NoPen);
-		p.setBrush(rec ? QColor(0xff, 0x3b, 0x4a) : colors_.idle);
+		p.setBrush(rec ? colors_.liveRed : colors_.idle);
 		p.drawEllipse(QRectF(1, 1, 12, 12));
 	}
 	recDot_->setPixmap(dot);

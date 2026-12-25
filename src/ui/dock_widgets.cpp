@@ -32,11 +32,11 @@ QColor toneColor(const ThemeColors &c, HealthTone t)
 	return c.ok;
 }
 
-QFont sized(QFont f, qreal px, int weight)
+// The dock's font (Inter) at the board's size; 'f' is not used for the
+// family so a painted part never falls back to OBS's font.
+QFont sized(const QFont &, qreal px, int weight)
 {
-	f.setPixelSize(qMax(1, qRound(px)));
-	f.setWeight(QFont::Weight(weight));
-	return f;
+	return brandFont(px, weight);
 }
 
 // The board's preview blue (#6aa8ff) on dark themes, the info blue on light ones.
@@ -67,6 +67,57 @@ void setIconButtonIcon(QToolButton *b, const QString &icon, const QColor &color,
 	b->setProperty("iconName", icon);
 	b->setIcon(lineIconSet(icon, color));
 	b->setIconSize(QSize(px, px));
+}
+
+namespace {
+
+// Qt leaves 4 px between a button's icon and its text; the boards have 7,
+// so the icon carries 3 px of air on its right.
+constexpr int kIconGap = 3;
+
+QPixmap withGap(const QPixmap &icon, int px, qreal dpr)
+{
+	QPixmap canvas(qRound((px + kIconGap) * dpr), qRound(px * dpr));
+	canvas.setDevicePixelRatio(dpr);
+	canvas.fill(Qt::transparent);
+	QPainter p(&canvas);
+	p.setRenderHint(QPainter::SmoothPixmapTransform);
+	p.drawPixmap(QRectF(0, 0, px, px), icon, QRectF(icon.rect()));
+	return canvas;
+}
+
+} // namespace
+
+void setButtonIcon(QPushButton *b, const QString &icon, const QColor &color, int px)
+{
+	const QColor dim(color.red(), color.green(), color.blue(), 110);
+	QIcon set;
+	for (const qreal dpr : {1.0, 1.25, 1.5, 2.0}) {
+		set.addPixmap(withGap(lineIcon(icon, color, px, dpr), px, dpr), QIcon::Normal);
+		set.addPixmap(withGap(lineIcon(icon, dim, px, dpr), px, dpr), QIcon::Disabled);
+	}
+	b->setProperty("iconName", icon);
+	b->setIcon(set);
+	b->setIconSize(QSize(px + kIconGap, px));
+}
+
+void setButtonIcon(QPushButton *b, const QIcon &icon, int px)
+{
+	QIcon set;
+	for (const qreal dpr : {1.0, 1.25, 1.5, 2.0}) {
+		const QSize device = QSize(px, px) * dpr;
+		set.addPixmap(withGap(icon.pixmap(device), px, dpr), QIcon::Normal);
+		set.addPixmap(withGap(icon.pixmap(device, QIcon::Disabled), px, dpr), QIcon::Disabled);
+	}
+	b->setIcon(set);
+	b->setIconSize(QSize(px + kIconGap, px));
+}
+
+void styleSwitch(Switch *s, const ThemeColors &c)
+{
+	s->setColors(c.ember, c.switchOff, c.focus);
+	s->setOffLook(c.switchRing, c.switchKnobOff);
+	s->setTrackSize(QSize(40, 22));
 }
 
 // --- SectionHead -------------------------------------------------------------
@@ -118,14 +169,33 @@ void DockTabs::addTab(const QString &id, const QString &text)
 	Tab t;
 	t.id = id;
 	t.text = text;
-	t.button = new QPushButton(text, this);
+	t.button = new QPushButton(this);
 	t.button->setObjectName(QStringLiteral("dockTab"));
 	t.button->setCheckable(true);
 	t.button->setCursor(Qt::PointingHandCursor);
 	t.button->setFocusPolicy(Qt::StrongFocus);
 	t.button->setAutoDefault(false);
 	t.button->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+	t.button->setToolTip(text);
 	keyboardFocusRing(t.button);
+	// The name and its count sit together in the middle ("Activity (3)"), as
+	// on the boards: two labels in the button, which itself has no text.
+	auto *l = new QHBoxLayout(t.button);
+	l->setContentsMargins(4, 0, 4, 0);
+	l->setSpacing(6);
+	l->setSizeConstraint(QLayout::SetNoConstraint);
+	t.label = makeLabel(text, "tabText", t.button);
+	t.label->setAlignment(Qt::AlignCenter);
+	t.label->setAttribute(Qt::WA_TransparentForMouseEvents);
+	t.label->setMinimumWidth(1); // gives way to the count when the tab gets narrow
+	auto *pill = makeLabel(QString(), "tabBadge", t.button);
+	pill->setAlignment(Qt::AlignCenter);
+	pill->setAttribute(Qt::WA_TransparentForMouseEvents);
+	pill->hide();
+	l->addStretch(1);
+	l->addWidget(t.label, 0, Qt::AlignVCenter);
+	l->addWidget(pill, 0, Qt::AlignVCenter);
+	l->addStretch(1);
 	row_->addWidget(t.button, 1);
 	connect(t.button, &QPushButton::clicked, this, [this, id] {
 		setCurrent(id);
@@ -137,19 +207,7 @@ void DockTabs::addTab(const QString &id, const QString &text)
 
 void DockTabs::updateText(Tab &t)
 {
-	// The count rides along in the text ("Activity  3"); the style sheet
-	// draws the button, the count is a coral pill drawn by a label child.
 	QLabel *pill = t.button->findChild<QLabel *>(QStringLiteral("tabBadge"));
-	if (!pill) {
-		pill = makeLabel(QString(), "tabBadge", t.button);
-		pill->setAlignment(Qt::AlignCenter);
-		pill->setAttribute(Qt::WA_TransparentForMouseEvents);
-		auto *l = new QHBoxLayout(t.button);
-		l->setContentsMargins(0, 0, 0, 0);
-		l->addStretch(1);
-		l->addWidget(pill, 0, Qt::AlignVCenter);
-		l->addSpacing(8);
-	}
 	pill->setText(t.badge > 99 ? QStringLiteral("99+") : QString::number(t.badge));
 	pill->setVisible(t.badge > 0);
 	t.button->setAccessibleName(t.badge > 0 ? T("Dock.Tab.WithCount").arg(t.text).arg(t.badge) : t.text);
@@ -159,8 +217,13 @@ void DockTabs::setCurrent(const QString &id)
 {
 	current_ = id;
 	for (Tab &t : tabs_) {
-		t.button->setChecked(t.id == id);
-		t.button->setAccessibleDescription(t.id == id ? T("Dock.Tab.Current") : QString());
+		const bool on = t.id == id;
+		t.button->setChecked(on);
+		t.button->setAccessibleDescription(on ? T("Dock.Tab.Current") : QString());
+		if (t.label->property("current").toBool() != on) {
+			t.label->setProperty("current", on);
+			repolish(t.label);
+		}
 	}
 }
 

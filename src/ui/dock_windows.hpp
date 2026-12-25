@@ -87,6 +87,7 @@ private:
 	QLabel *fox_;
 	Dot *dot_;
 	QLabel *time_;
+	QLabel *viewersIcon_;
 	QLabel *viewers_;
 	QHBoxLayout *scenesRow_;
 	std::vector<QPushButton *> sceneButtons_;

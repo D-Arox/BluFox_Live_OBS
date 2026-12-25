@@ -2,8 +2,9 @@
 // The parts of dock 4.0: the tab bar, scene tiles with their On air and
 // Preview rings, quick action tiles, the health strip, event rows, the
 // stream info line, stat cards and filter pills. Painted to match the
-// boards, coloured from the OBS theme (theme.hpp), and usable with the
-// keyboard and a screen reader like any button.
+// boards in the dock's own colours and fonts (brandColors(), brandFont() in
+// theme.hpp), and usable with the keyboard and a screen reader like any
+// button.
 #pragma once
 
 #include "controls.hpp"
@@ -29,6 +30,11 @@ namespace blufox {
 // A 30 px square button with a line icon and a tooltip ("Pop out", "More").
 QToolButton *makeIconButton(const QString &icon, const QString &name, QWidget *parent, int size = 30);
 void setIconButtonIcon(QToolButton *b, const QString &icon, const QColor &color, int px = 15);
+// A button's line icon with the boards' gap (7 px) before the label.
+void setButtonIcon(QPushButton *b, const QString &icon, const QColor &color, int px = 15);
+void setButtonIcon(QPushButton *b, const QIcon &icon, int px);
+// A switch in the dock's look: 40 x 22, coral when on, a muted ring when off.
+void styleSwitch(Switch *s, const ThemeColors &c);
 
 // A small label with an optional link on the right ("Scenes" … "All 5").
 class SectionHead : public QWidget {
@@ -68,6 +74,7 @@ private:
 		QString id;
 		QString text;
 		QPushButton *button = nullptr;
+		QLabel *label = nullptr;
 		int badge = 0;
 	};
 	void updateText(Tab &t);

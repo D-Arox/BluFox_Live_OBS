@@ -59,9 +59,13 @@ class Switch : public QCheckBox {
 	Q_OBJECT
 public:
 	explicit Switch(QWidget *parent = nullptr);
-	QSize sizeHint() const override { return QSize(48, 30); }
+	QSize sizeHint() const override { return track_ + QSize(4, 4); }
 	QSize minimumSizeHint() const override { return sizeHint(); }
 	void setColors(const QColor &on, const QColor &off, const QColor &focus);
+	// A ring and knob colour while off (none: a plain track, white knob),
+	// and the track's size (44 x 26 unless set).
+	void setOffLook(const QColor &ring, const QColor &knob);
+	void setTrackSize(const QSize &size);
 
 protected:
 	void paintEvent(QPaintEvent *) override;
@@ -77,6 +81,9 @@ private:
 	QColor on_{0xff, 0x6a, 0x3d};
 	QColor off_{0x4a, 0x4f, 0x5e};
 	QColor focus_{0xff, 0x9a, 0x6b};
+	QColor ring_;
+	QColor knobOff_{0xff, 0xff, 0xff};
+	QSize track_{44, 26};
 	qreal pos_ = 0.0; // 0 off, 1 on
 	QVariantAnimation anim_;
 };
