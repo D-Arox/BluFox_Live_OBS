@@ -62,6 +62,7 @@ set(
   test_health
   test_activity
   test_vertical_plan
+  test_brand
 )
 foreach(_test IN LISTS _tests)
   add_executable(${_test} ${_test}.cpp)
