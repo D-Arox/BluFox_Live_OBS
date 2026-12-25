@@ -167,8 +167,68 @@ void testMostOverlays()
 
 } // namespace
 
+// The vertical picture (scenes[].vertical, vertical.on): parsed, links checked, crops kept in range.
+void testVertical()
+{
+	const QString page = QStringLiteral("https://live.blufox-studio.com/o/") + kToken;
+	const QString layers =
+		QStringLiteral("https://live.blufox-studio.com/o/layers/w1/abcdefghijklmnopqrstuvwxyz012345");
+	const QString scenes =
+		QStringLiteral(
+			R"("vertical":{"on":true,"frame":{"width":1080,"height":1920}},"scenes":[)"
+			R"({"id":"game","template":"gameplay","name":"","items":[],"vertical":{"arranged":true,"items":[)"
+			R"({"overlayId":"g1","kind":"goal","url":"%1?scene=game&format=vertical","hidden":false,"z":1},)"
+			R"({"overlayId":"c1","kind":"chat","url":"%1?scene=game","hidden":true,"z":0},)"
+			R"({"overlayId":"bad id","url":"%1?scene=game&format=vertical"}],)"
+			R"("cameras":[{"x":60,"y":1240,"width":960,"height":540,"crop":{"x":90,"y":0,"width":40,"height":100}},)"
+			R"({"x":60,"y":60,"width":960,"height":540,"crop":null},{"x":0,"y":0,"width":10,"height":10}],)"
+			R"("layersUrl":"%2?scene=game&format=vertical"}},)"
+			R"({"id":"c-art","template":null,"name":"Art","items":[],"vertical":{"items":[],"cameras":[],"layersUrl":null}},)"
+			R"({"id":"nope!","template":"ending","vertical":{"items":[]}}])")
+			.arg(page, layers);
+	const QByteArray json =
+		QStringLiteral(R"({"version":4,"sentAt":null,"overlaysChangedAt":null,"links":true,"overlays":[],%1})")
+			.arg(scenes)
+			.toUtf8();
+	Layout l;
+	CHECK(parseLayout(json, l));
+	CHECK(l.verticalOn);
+	CHECK_EQ(l.verticalScenes.size(), qsizetype(2));
+	const LayoutVerticalScene &g = l.verticalScenes[0];
+	CHECK(g.templateId == QStringLiteral("gameplay"));
+	CHECK(g.arranged);
+	CHECK_EQ(g.items.size(), qsizetype(2));
+	CHECK(g.items[0].url == page + QStringLiteral("?scene=game&format=vertical"));
+	// a landscape link is not a vertical page
+	CHECK(g.items[1].url.isEmpty());
+	CHECK(g.items[1].hidden);
+	CHECK_EQ(g.cameras.size(), qsizetype(2));
+	CHECK(g.cameras[0].hasCrop);
+	CHECK_EQ(g.cameras[0].crop.x, 60.0);
+	CHECK(!g.cameras[1].hasCrop);
+	CHECK(!g.layersUrl.isEmpty());
+	CHECK(findVerticalScene(l, SceneTemplate::Gameplay) == &g);
+	CHECK(findVerticalScene(l, SceneTemplate::Ending) == nullptr);
+	const VerticalSceneIn in = verticalSceneIn(g);
+	CHECK(in.tpl == SceneTemplate::Gameplay);
+	CHECK(in.items[0].hasUrl && !in.items[1].hasUrl);
+	CHECK(in.hasLayers);
+	CHECK(!verticalSceneIn(l.verticalScenes[1]).tpl);
+
+	// without links nothing reaches OBS; an older server: off, no scenes
+	Layout off;
+	CHECK(parseLayout(QByteArray(json).replace("\"links\":true", "\"links\":false"), off));
+	CHECK(off.verticalScenes[0].items[0].url.isEmpty());
+	CHECK(off.verticalScenes[0].layersUrl.isEmpty());
+	Layout old;
+	CHECK(parseLayout(layoutJson(QString()), old));
+	CHECK(!old.verticalOn);
+	CHECK(old.verticalScenes.isEmpty());
+}
+
 int main()
 {
+	testVertical();
 	testOverlayUrls();
 	testParse();
 	testLinksOff();
