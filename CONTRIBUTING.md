@@ -24,9 +24,11 @@ cmake -S tests -B build_tests && cmake --build build_tests && ctest --test-dir b
   CI checks both: `./build-aux/run-clang-format` and `./build-aux/run-gersemi`.
 - Every visible string goes through OBS's locale system: add the key to `data/locale/en-US.ini` **and**
   `data/locale/de-DE.ini` (other languages are welcome).
-- UI: native Qt widgets that follow the active OBS theme. No global style sheets; the ember accent `#ff6a3d` is only for
-  the logo and the primary button. Every control needs an accessible name, a tooltip and keyboard access. Status is
-  never shown by colour alone.
+- UI: native Qt widgets, no global style sheets. The dock, its chat window and its mini bar are a branded panel with
+  the BluFox Live look: every colour, size and font of it comes from `src/core/brand.hpp` and the dock style sheet in
+  `src/ui/theme.cpp` (the BluFox dashboard's tokens), never from the OBS theme. Setup, Settings and the scene builder
+  follow the active OBS theme, with the ember accent `#ff6a3d` only for the logo and the primary button. Every control
+  needs an accessible name, a tooltip, keyboard access and a visible focus ring. Status is never shown by colour alone.
 - Never block OBS's UI thread: network calls go through `HttpClient`, credential store calls through
   `secrets::Worker`. libobs signals arrive on other threads; move to the Qt thread before touching state.
 - Don't call the OBS frontend API before `OBS_FRONTEND_EVENT_FINISHED_LOADING`.
