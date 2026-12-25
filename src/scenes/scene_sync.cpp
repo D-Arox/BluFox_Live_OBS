@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "scene_sync.hpp"
 
+#include "vertical_canvas.hpp"
+
 #include "../multistream/config.hpp"
 #include "../net/blufox_api.hpp"
 
@@ -112,8 +114,17 @@ void SceneSync::onLayout()
 		}
 	}
 	offered_ = ApplyReport();
+	VerticalCanvas &vertical = VerticalCanvas::instance();
+	if (layout_.version <= cfg.scenesLayoutVersion && vertical.appliedVersion() != cfg.scenesLayoutVersion &&
+	    layout_.verticalOn && !vertical.active()) {
+		// the layout the streamer applied before (OBS started again): its vertical picture comes back
+		vertical.apply(layout_);
+	}
 	if (layout_.version > cfg.scenesLayoutVersion && layout_.version != cfg.scenesLayoutDismissed) {
 		offered_ = blufox::applyLayout(layout_, true);
+		// turning the vertical picture on or off is a change to ask about too
+		if (VerticalCanvas::supportedMode() != VerticalCanvas::Mode::None)
+			offered_.vertical = layout_.verticalOn == vertical.active() ? 0 : (layout_.verticalOn ? 1 : -1);
 		if (offered_.scenes > 0 && !offered_.changes()) {
 			// Nothing in it would change these scenes: nothing to ask.
 			cfg.scenesLayoutVersion = layout_.version;
@@ -135,6 +146,7 @@ void SceneSync::applyLayout()
 	if (!layoutOffered())
 		return;
 	blufox::applyLayout(layout_, false);
+	VerticalCanvas::instance().apply(layout_);
 	Config &cfg = Config::instance();
 	cfg.scenesLayoutVersion = layout_.version;
 	cfg.scenesOverlaysSeen = layout_.overlaysChangedAt;
@@ -170,6 +182,7 @@ void SceneSync::builtInto(const QString &collection)
 	if (hasLayout_) {
 		cfg.scenesLayoutVersion = layout_.version;
 		cfg.scenesOverlaysSeen = layout_.overlaysChangedAt;
+		VerticalCanvas::instance().apply(layout_);
 	}
 	cfg.save();
 	offered_ = ApplyReport();
@@ -179,6 +192,8 @@ void SceneSync::builtInto(const QString &collection)
 
 void SceneSync::collectionChanged()
 {
+	// the vertical scenes belong to the collection that was open
+	VerticalCanvas::instance().shutdown();
 	if (hasLayout_)
 		onLayout();
 	emit changed();

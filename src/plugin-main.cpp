@@ -32,6 +32,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "net/updater.hpp"
 #include "scenes/scene_snapshots.hpp"
 #include "scenes/scene_sync.hpp"
+#include "scenes/vertical_canvas.hpp"
 #include "secrets/secret_worker.hpp"
 #include "ui/dock.hpp"
 #include "ui/i18n.hpp"
@@ -86,6 +87,8 @@ void shutdownPlugin()
 	SceneSync::instance().setPolling(false);
 	OutputManager::instance().setFrontendReady(false);
 	OutputManager::instance().releaseAll();
+	// after the outputs: a destination may have streamed the vertical picture
+	VerticalCanvas::instance().shutdown();
 	BluFoxApi::instance().shutdown();
 	Updater::instance().shutdown();
 	waitForProbes();
@@ -153,6 +156,11 @@ void onFrontendEvent(enum obs_frontend_event event, void *)
 		SceneSync::instance().collectionChanged();
 		break;
 	case OBS_FRONTEND_EVENT_SCENE_CHANGED:
+		// the vertical picture shows the program scene's vertical scene
+		VerticalCanvas::instance().follow();
+		if (g_dock)
+			g_dock->scenesChanged();
+		break;
 	case OBS_FRONTEND_EVENT_SCENE_LIST_CHANGED:
 	case OBS_FRONTEND_EVENT_PREVIEW_SCENE_CHANGED:
 		// The live view's scene tiles and the Scenes tab follow OBS.

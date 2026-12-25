@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "canvas.hpp"
 
+#include "../scenes/vertical_canvas.hpp"
+
 #include <obs-config.h>
 
 #if LIBOBS_API_VER >= MAKE_SEMANTIC_VERSION(31, 1, 0)
@@ -10,6 +12,31 @@
 #endif
 
 namespace blufox {
+
+namespace {
+
+// The vertical picture on OBS before 31.1 (VerticalCanvas, View mode): offered as a canvas too.
+bool viewCanvas(CanvasInfo *info)
+{
+	const VerticalCanvas &v = VerticalCanvas::instance();
+	if (v.mode() != VerticalCanvas::Mode::View || !v.viewVideo())
+		return false;
+	obs_video_info ovi = {};
+	obs_get_video_info(&ovi);
+	info->uuid = QString::fromLatin1(kVerticalViewUuid);
+	info->name = QString::fromLatin1(kVerticalName);
+	info->width = int(kVerticalWidth);
+	info->height = int(kVerticalHeight);
+	info->fps = ovi.fps_den ? static_cast<int>(ovi.fps_num / ovi.fps_den) : 0;
+	return true;
+}
+
+bool isViewUuid(const QString &uuid)
+{
+	return uuid == QLatin1String(kVerticalViewUuid);
+}
+
+} // namespace
 
 bool canvasApiAvailable()
 {
@@ -40,6 +67,9 @@ bool describeCanvas(obs_canvas_t *canvas, CanvasInfo *info)
 QVector<CanvasInfo> listOtherCanvases()
 {
 	QVector<CanvasInfo> list;
+	CanvasInfo view;
+	if (viewCanvas(&view))
+		list.push_back(view);
 	obs_enum_canvases(
 		[](void *param, obs_canvas_t *canvas) {
 			auto *out = static_cast<QVector<CanvasInfo> *>(param);
@@ -59,6 +89,8 @@ QVector<CanvasInfo> listOtherCanvases()
 
 bool findCanvas(const QString &uuid, CanvasInfo *info)
 {
+	if (isViewUuid(uuid))
+		return viewCanvas(info);
 	if (uuid.isEmpty())
 		return false;
 	obs_canvas_t *canvas = obs_get_canvas_by_uuid(uuid.toUtf8().constData());
@@ -72,6 +104,11 @@ bool findCanvas(const QString &uuid, CanvasInfo *info)
 bool CanvasRef::acquire(const QString &uuid)
 {
 	reset();
+	if (isViewUuid(uuid)) {
+		CanvasInfo info;
+		view_ = viewCanvas(&info);
+		return view_;
+	}
 	if (uuid.isEmpty())
 		return false;
 	obs_canvas_t *canvas = obs_get_canvas_by_uuid(uuid.toUtf8().constData());
@@ -87,6 +124,7 @@ bool CanvasRef::acquire(const QString &uuid)
 
 void CanvasRef::reset()
 {
+	view_ = false;
 	if (canvas_) {
 		obs_canvas_release(static_cast<obs_canvas_t *>(canvas_));
 		canvas_ = nullptr;
@@ -95,6 +133,8 @@ void CanvasRef::reset()
 
 video_t *CanvasRef::video() const
 {
+	if (view_)
+		return VerticalCanvas::instance().viewVideo();
 	return canvas_ ? obs_canvas_get_video(static_cast<obs_canvas_t *>(canvas_)) : nullptr;
 }
 
@@ -102,27 +142,35 @@ video_t *CanvasRef::video() const
 
 QVector<CanvasInfo> listOtherCanvases()
 {
-	return {};
+	QVector<CanvasInfo> list;
+	CanvasInfo view;
+	if (viewCanvas(&view))
+		list.push_back(view);
+	return list;
 }
 
-bool findCanvas(const QString &, CanvasInfo *)
+bool findCanvas(const QString &uuid, CanvasInfo *info)
 {
-	return false;
+	return isViewUuid(uuid) && viewCanvas(info);
 }
 
-bool CanvasRef::acquire(const QString &)
+bool CanvasRef::acquire(const QString &uuid)
 {
-	return false;
+	reset();
+	CanvasInfo info;
+	view_ = isViewUuid(uuid) && viewCanvas(&info);
+	return view_;
 }
 
 void CanvasRef::reset()
 {
 	canvas_ = nullptr;
+	view_ = false;
 }
 
 video_t *CanvasRef::video() const
 {
-	return nullptr;
+	return view_ ? VerticalCanvas::instance().viewVideo() : nullptr;
 }
 
 #endif

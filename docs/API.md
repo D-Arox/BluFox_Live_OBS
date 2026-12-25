@@ -147,6 +147,21 @@ hidden).
   and Apply only touches the scenes the builder made, keeping whatever the streamer moved, resized or removed in OBS.
 - `403 {"error":"insufficient_scope"}`: the connection is older than the scene builder; it offers to connect again and
   builds the scenes without overlays meanwhile.
+- The vertical picture (`vertical.on`, `scenes[].vertical`; older servers send neither, and the picture stays off):
+  per scene the overlays in their places in a 1080 × 1920 frame (`items[]` with a `url` of
+  `…/o/<token>?scene=<id>&format=vertical`, the only query fields allowed being `product`, `scene` and `format`),
+  up to two `cameras` (box, and `crop` in % of the camera's picture, or `null` for the middle) and a `layersUrl`
+  (`…/o/layers/<workspace>/<signature>?scene=<id>&format=vertical`). Links that are not exactly that are dropped, as
+  above. When `on` is true and the streamer applies the layout (or builds the scenes), the plugin makes one vertical
+  scene per builder scene: the game picture cropped to the middle, the camera with its crop, each overlay as a muted
+  full-frame 1080 × 1920 browser source (sounds stay with the landscape pages), the layers page on top; a combined chat
+  is left out (the vertical picture can go to Twitch). The vertical picture follows the program scene.
+  - OBS 31.1 and newer: an OBS canvas "BluFox vertical" (libobs canvas API). OBS's Enhanced Broadcasting can send it to
+    Twitch as the additional canvas (OBS 32 or newer, set in OBS's own stream settings), and a BluFox destination
+    (TikTok, YouTube or a custom server with its own stream key) can stream it.
+  - OBS 30.0 to 31.0: private scenes rendered by a 1080 × 1920 view with its own video output, offered to BluFox
+    destinations as the canvas "BluFox vertical" (not saved in the scene collection, not visible to the rest of OBS).
+  - Older: not available. Turning the picture on or off counts as a change in "New layout from BluFox".
 
 Errors from the action routes are shown in plain language: `409 not_live` → "Works while you are live",
 `409 twitch` / `502` → "Twitch isn't answering", other `409` → "Twitch isn't set up for this in BluFox yet",

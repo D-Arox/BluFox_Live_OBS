@@ -412,7 +412,7 @@ void PlatformForm::fillCanvases()
 	if (!original_.canvasUuid.isEmpty() && canvas_->findData(original_.canvasUuid) < 0)
 		canvas_->addItem(T("Error.CanvasMissing"), original_.canvasUuid);
 	canvas_->setCurrentIndex(qMax(0, canvas_->findData(original_.canvasUuid)));
-	// Only shown when there is a choice (another plugin's vertical canvas).
+	// Only shown when there is a choice (BluFox's vertical picture, or another plugin's canvas).
 	canvas_->setVisible(canvas_->count() > 1);
 	canvasLabel_->setVisible(canvas_->count() > 1);
 }
