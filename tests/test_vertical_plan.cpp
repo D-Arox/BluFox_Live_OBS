@@ -69,6 +69,19 @@ void testPlan()
 	CHECK_EQ(q.parts.size(), size_t(3));
 	in.tpl.reset();
 	CHECK(planVerticalScene(in, overlays, true).parts.empty());
+
+	// Starting soon in the channel's look: its screen page at the very bottom
+	VerticalSceneIn screen;
+	screen.tpl = SceneTemplate::StartingSoon;
+	screen.items = {item("c1", 0)};
+	screen.hasScreenPage = true;
+	const VerticalScenePlan sp = planVerticalScene(screen, overlays, true);
+	CHECK_EQ(sp.parts.size(), size_t(2));
+	CHECK_EQ(sp.parts[0].key, std::string("screen"));
+	CHECK(sp.parts[0].role == VerticalRole::Screen);
+	CHECK_EQ(sp.parts[0].rect.w, kVerticalWidth);
+	CHECK_EQ(sp.parts[0].rect.h, kVerticalHeight);
+	CHECK_EQ(sp.parts[1].key, std::string("overlay:c1"));
 }
 
 void testCrop()
@@ -120,6 +133,16 @@ void testUrls()
 	CHECK(!isLiveLayersUrl(layers + "?scene=game&format=vertical", false));
 	CHECK(!isLiveLayersUrl("https://live.blufox-studio.com/o/layers/w1/short?scene=game", false));
 	CHECK(!isLiveLayersUrl("https://live.blufox-studio.com/o/layers/w1?scene=game", false));
+	// the screen page: the same signed link under /o/screen/, never mixed up with the layers page
+	const std::string screen = "https://live.blufox-studio.com/o/screen/w1/abcdefghijklmnopqrstuvwxyz012345";
+	CHECK(isLiveScreenUrl(screen + "?scene=starting", false));
+	CHECK(isLiveScreenUrl(screen + "?scene=brb&format=vertical", true));
+	CHECK(!isLiveScreenUrl(screen + "?scene=brb&format=vertical", false));
+	CHECK(!isLiveScreenUrl(screen + "?scene=starting&part=x", false));
+	CHECK(!isLiveScreenUrl(layers + "?scene=starting", false));
+	CHECK(!isLiveLayersUrl(screen + "?scene=starting", false));
+	CHECK(!isLiveScreenUrl("https://evil.example.com/o/screen/w1/abcdefghijklmnopqrstuvwxyz012345?scene=starting",
+			       false));
 	// the landscape check stays as strict as before
 	CHECK(!isLiveOverlayUrl(page + "?scene=game&format=vertical"));
 }

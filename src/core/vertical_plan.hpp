@@ -34,12 +34,13 @@ struct VerticalSceneIn {
 	std::vector<VerticalItemIn> items;
 	std::vector<VerticalCameraIn> cameras;
 	bool hasLayers = false;
+	bool hasScreenPage = false; // Starting soon / BRB / Ending in the look: its page goes at the bottom
 };
 
-enum class VerticalRole { Game, Camera, Overlay, Layers };
+enum class VerticalRole { Game, Camera, Overlay, Layers, Screen };
 
 struct VerticalPart {
-	std::string key; // unique within the scene: "game", "camera:0", "overlay:<id>", "layers"
+	std::string key; // unique within the scene: "screen", "game", "camera:0", "overlay:<id>", "layers"
 	VerticalRole role = VerticalRole::Overlay;
 	Rect rect;       // vertical units
 	int camera = -1; // Camera: which one

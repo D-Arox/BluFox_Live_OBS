@@ -283,12 +283,13 @@ bool isLiveVerticalOverlayUrl(std::string_view url)
 	return sceneOverlayPage(url, true);
 }
 
-bool isLiveLayersUrl(std::string_view url, bool vertical)
+namespace {
+
+bool signedScenePage(std::string_view url, bool vertical, std::string_view prefix)
 {
 	ParsedUrl u;
 	if (!livePage(url, &u) || !sceneQuery(u.query, vertical))
 		return false;
-	constexpr std::string_view prefix = "/o/layers/";
 	if (u.path.compare(0, prefix.size(), prefix) != 0)
 		return false;
 	const std::string_view rest = std::string_view(u.path).substr(prefix.size());
@@ -296,6 +297,18 @@ bool isLiveLayersUrl(std::string_view url, bool vertical)
 	if (slash == std::string_view::npos)
 		return false;
 	return idChars(rest.substr(0, slash), 1, 40) && idChars(rest.substr(slash + 1), 16, 64);
+}
+
+} // namespace
+
+bool isLiveLayersUrl(std::string_view url, bool vertical)
+{
+	return signedScenePage(url, vertical, "/o/layers/");
+}
+
+bool isLiveScreenUrl(std::string_view url, bool vertical)
+{
+	return signedScenePage(url, vertical, "/o/screen/");
 }
 
 IngestUrlStatus validateIngestUrl(std::string_view url, bool platformRequiresSecure)

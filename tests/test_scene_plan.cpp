@@ -352,11 +352,48 @@ void testArrangedScene()
 	CHECK(!part(nocam.scenes[1], "camera") && !part(nocam.scenes[1], "camera:1"));
 }
 
+// BluFox draws Starting soon / BRB / Ending in the channel's look (scenes[].screen):
+// no plain background or system-font text of the builder's, the screen page at the bottom
+void testScreenDrawnByBluFox()
+{
+	PlanInput in = everything();
+	in.templates = {SceneTemplate::StartingSoon, SceneTemplate::BeRightBack, SceneTemplate::Ending};
+	in.overlays.push_back(overlay("s1", OverlayKind::Other));
+	SceneLayoutIn starting = arranged(SceneTemplate::StartingSoon, "starting");
+	starting.items = {item("a1", {410, 140, 1100, 400}, 0)};
+	starting.screenDrawn = true;
+	starting.hasScreenPage = true; // no screens overlay: the look's screen page
+	SceneLayoutIn brb = arranged(SceneTemplate::BeRightBack, "brb");
+	brb.items = {item("s1", {0, 0, 1920, 1080}, -1), item("c1", {1400, 300, 472, 600}, 0)};
+	brb.screenDrawn = true;                                           // the channel's screen overlay under the rest
+	SceneLayoutIn ending = arranged(SceneTemplate::Ending, "ending"); // an older BluFox: no screen field
+	in.scenes = {starting, brb, ending};
+	const PlanResult r = planScenes(in);
+	CHECK_EQ(r.scenes.size(), size_t(3));
+	if (r.scenes.size() != 3)
+		return;
+	std::string keys;
+	for (const PlannedPart &p : r.scenes[0].parts)
+		keys += p.key + " ";
+	CHECK_EQ(keys, std::string("screen overlay:a1 "));
+	const PlannedPart *sp = part(r.scenes[0], "screen");
+	CHECK(sp && sp->role == PartRole::Screen && sp->sceneId == "starting" && sp->rect.w == kRefWidth &&
+	      sp->rect.h == kRefHeight && sp->fit == Fit::Stretch && sp->crop.none());
+	keys.clear();
+	for (const PlannedPart &p : r.scenes[1].parts)
+		keys += p.key + " ";
+	CHECK_EQ(keys, std::string("overlay:s1 overlay:c1 "));
+	// the older answer keeps the template's own background and texts
+	CHECK(part(r.scenes[2], "background") && part(r.scenes[2], "title") && part(r.scenes[2], "subtitle"));
+	CHECK(!part(r.scenes[2], "screen"));
+}
+
 } // namespace
 
 int main()
 {
 	testIds();
+	testScreenDrawnByBluFox();
 	testAllFiveInOrder();
 	testOnlyPicked();
 	testGameplay();

@@ -28,7 +28,9 @@ struct Point {
 
 // The item transform for 'part' on a canvas of canvasW x canvasH. 'sourceW' x
 // 'sourceH': the source's own size, used by Fit::Cover to crop it to the
-// rectangle's shape (0 or less: not known yet, a 16:9 picture is assumed).
+// rectangle's shape (0 or less: not known yet, a 16:9 picture is assumed),
+// and by pages (overlay, layers, screen) whose size is not 1920 x 1080: their
+// crop, given in 1920 x 1080 page pixels, is scaled to the page's size.
 // The item is aligned at its top left; a rotation turns it around the
 // rectangle's centre, as the Studio does, so the position is the rotated
 // top-left corner.

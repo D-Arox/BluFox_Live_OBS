@@ -347,6 +347,32 @@ obs_source_t *findRole(const QString &role)
 	return f.found; // a new reference, or null
 }
 
+void canvasSize(uint32_t &w, uint32_t &h);
+
+// A BluFox page (overlay, layers, screen) as a browser source: exactly the
+// canvas's size (the page draws its 1920 x 1080 picture at that size, sharp,
+// so OBS never scales it up), at the canvas's frame rate, kept running while
+// hidden (no reload on a scene switch, which would show it without its fonts
+// again), and with OBS's see-through page style.
+void browserPageSettings(obs_data_t *st, const QString &url, uint32_t w, uint32_t h, bool rerouteAudio)
+{
+	obs_data_set_string(st, "url", url.toUtf8().constData());
+	obs_data_set_int(st, "width", int(w));
+	obs_data_set_int(st, "height", int(h));
+	obs_data_set_bool(st, "fps_custom", false);
+	obs_data_set_bool(st, "shutdown", false);
+	obs_data_set_bool(st, "restart_when_active", false);
+	obs_data_set_string(st, "css",
+			    "body { background-color: rgba(0, 0, 0, 0); margin: 0px auto; overflow: hidden; }");
+	// alert and layer sounds in OBS's mixer, so they are on the stream and have a fader
+	obs_data_set_bool(st, "reroute_audio", rerouteAudio);
+}
+
+bool isPage(PartRole r)
+{
+	return r == PartRole::Overlay || r == PartRole::Layers || r == PartRole::Screen;
+}
+
 QString roleOf(const PlannedPart &part, SceneTemplate tpl)
 {
 	switch (part.role) {
@@ -368,6 +394,8 @@ QString roleOf(const PlannedPart &part, SceneTemplate tpl)
 		return QStringLiteral("overlay:%1").arg(QString::fromStdString(part.overlayId));
 	case PartRole::Layers:
 		return QStringLiteral("layers@%1").arg(QString::fromStdString(part.sceneId));
+	case PartRole::Screen:
+		return QStringLiteral("screen@%1").arg(QString::fromStdString(part.sceneId));
 	}
 	return QString();
 }
@@ -376,10 +404,10 @@ QString roleOf(const PlannedPart &part, SceneTemplate tpl)
 // page, or the overlay's plain link. Empty: none (the part is left out).
 QString pageUrl(const PlannedPart &part, const Layout &layout)
 {
-	if (part.role == PartRole::Layers) {
+	if (part.role == PartRole::Layers || part.role == PartRole::Screen) {
 		for (const LayoutScene &s : layout.scenes)
 			if (s.id.toStdString() == part.sceneId)
-				return s.layersUrl;
+				return part.role == PartRole::Layers ? s.layersUrl : s.screenUrl;
 		return QString();
 	}
 	if (part.role != PartRole::Overlay)
@@ -402,6 +430,8 @@ QString pageName(const PlannedPart &part, const Layout &layout)
 		}
 	if (part.role == PartRole::Layers)
 		return T("Scenes.Source.Layers").arg(scene);
+	if (part.role == PartRole::Screen)
+		return T("Scenes.Source.ScreenPage").arg(scene);
 	const LayoutOverlay *o = findOverlay(layout, QString::fromStdString(part.overlayId));
 	const QString what = part.overlay == OverlayKind::Other && o && !o->name.isEmpty()
 				     ? o->name
@@ -416,23 +446,37 @@ obs_source_t *pageSource(const PlannedPart &part, const Layout &layout, bool cre
 {
 	const QString url = pageUrl(part, layout);
 	const QString role = roleOf(part, SceneTemplate::Gameplay);
+	uint32_t cw = 1920, ch = 1080;
+	canvasSize(cw, ch);
 	if (obs_source_t *existing = findRole(role)) {
 		OBSDataAutoRelease cur = obs_source_get_settings(existing);
+		OBSDataAutoRelease st = obs_data_create();
+		bool changed = false;
 		if (!url.isEmpty() && QString::fromUtf8(obs_data_get_string(cur, "url")) != url) {
-			OBSDataAutoRelease st = obs_data_create();
 			obs_data_set_string(st, "url", url.toUtf8().constData());
-			obs_source_update(existing, st);
+			changed = true;
 		}
+		// an earlier build's 1920 x 1080 page on a bigger (or smaller) canvas: made the canvas's size
+		if (obs_data_get_int(cur, "width") != int(cw) || obs_data_get_int(cur, "height") != int(ch)) {
+			obs_data_set_int(st, "width", int(cw));
+			obs_data_set_int(st, "height", int(ch));
+			changed = true;
+		}
+		if (obs_data_get_bool(cur, "shutdown") || obs_data_get_bool(cur, "fps_custom")) {
+			obs_data_set_bool(st, "shutdown", false);
+			obs_data_set_bool(st, "fps_custom", false);
+			changed = true;
+		}
+		if (changed)
+			obs_source_update(existing, st);
 		return existing;
 	}
 	if (!create || url.isEmpty() || !hasInputType(kBrowserId))
 		return nullptr;
 	OBSDataAutoRelease st = obs_data_create();
-	obs_data_set_string(st, "url", url.toUtf8().constData());
-	obs_data_set_int(st, "width", 1920);
-	obs_data_set_int(st, "height", 1080);
-	// alert and layer sounds in OBS's mixer, so they are on the stream and have a fader
-	obs_data_set_bool(st, "reroute_audio", part.role == PartRole::Layers || part.overlay == OverlayKind::Alerts);
+	browserPageSettings(st, url, cw, ch,
+			    part.role == PartRole::Layers ||
+				    (part.role == PartRole::Overlay && part.overlay == OverlayKind::Alerts));
 	obs_source_t *src =
 		obs_source_create(kBrowserId, freeName(pageName(part, layout)).toUtf8().constData(), st, nullptr);
 	if (!src)
@@ -486,9 +530,12 @@ bool sceneTransition(obs_source_t *scene, const LayoutScene *ls, bool dryRun)
 }
 
 // Is this item key a part the builder may take out when no plan has it?
+// The builder's items it takes out when the plan no longer has them. The
+// background and texts go when BluFox draws Starting soon / BRB / Ending itself.
 bool removableKey(const std::string &key)
 {
-	return key.rfind("overlay:", 0) == 0 || key == "layers" || key.rfind("camera:", 0) == 0;
+	return key.rfind("overlay:", 0) == 0 || key == "layers" || key == "screen" || key.rfind("camera:", 0) == 0 ||
+	       key == "background" || key == "title" || key == "subtitle";
 }
 
 // The overlay kind an item key stands for in the report ("overlay:chat" from
@@ -696,8 +743,8 @@ obs_source_t *SceneWriter::sharedSource(const PlannedPart &part, SceneTemplate t
 			obs_data_set_string(s, p.cameraProp, choices_.camera.toUtf8().constData());
 			update = true;
 		}
-		if (part.role == PartRole::Overlay || part.role == PartRole::Layers) {
-			// brings its link up to date
+		if (isPage(part.role)) {
+			// brings its link (and its size) up to date
 			obs_source_release(existing);
 			return pageSource(part, layout_, false);
 		}
@@ -754,7 +801,8 @@ obs_source_t *SceneWriter::sharedSource(const PlannedPart &part, SceneTemplate t
 		obs_data_set_string(s, p.cameraProp, choices_.camera.toUtf8().constData());
 		break;
 	case PartRole::Overlay:
-	case PartRole::Layers: {
+	case PartRole::Layers:
+	case PartRole::Screen: {
 		bool made = false;
 		obs_source_t *page = pageSource(part, layout_, true, &made);
 		if (page && made)
@@ -999,7 +1047,8 @@ int refreshOverlayLinks(const Layout &layout)
 	obs_enum_sources(
 		[](void *param, obs_source_t *source) {
 			const QString role = privateString(source, kSourceRole);
-			if (role.startsWith(QLatin1String("overlay:")) || role.startsWith(QLatin1String("layers@")))
+			if (role.startsWith(QLatin1String("overlay:")) || role.startsWith(QLatin1String("layers@")) ||
+			    role.startsWith(QLatin1String("screen@")))
 				static_cast<Pages *>(param)->list.emplace_back(obs_source_get_ref(source), role);
 			return true;
 		},
@@ -1009,6 +1058,9 @@ int refreshOverlayLinks(const Layout &layout)
 		PlannedPart part;
 		if (role.startsWith(QLatin1String("layers@"))) {
 			part.role = PartRole::Layers;
+			part.sceneId = role.mid(7).toStdString();
+		} else if (role.startsWith(QLatin1String("screen@"))) {
+			part.role = PartRole::Screen;
 			part.sceneId = role.mid(7).toStdString();
 		} else {
 			part.role = PartRole::Overlay;
@@ -1056,11 +1108,15 @@ ApplyReport applyLayout(const Layout &layout, bool dryRun)
 			auto found = items.byKey.find(part.key);
 			st.exists = found != items.byKey.end();
 			st.madeBefore = made.contains(QString::fromStdString(part.key));
-			const bool page = part.role == PartRole::Overlay || part.role == PartRole::Layers;
+			const bool page = isPage(part.role);
 			// the source this part shows (pages: the builder's page of this role; cameras: the builder's camera)
 			obs_source_t *wanted = page                            ? findRole(roleOf(part, tpl))
 					       : part.role == PartRole::Camera ? findRole(QStringLiteral("camera"))
 									       : nullptr;
+			// the page's link and size first: where it goes (its crop) depends on its size
+			if (!dryRun && page && wanted)
+				if (obs_source_t *fresh = pageSource(part, layout, false))
+					obs_source_release(fresh);
 			const bool otherSource = st.exists && (page || part.role == PartRole::Camera) &&
 						 obs_sceneitem_get_source(found->second) != wanted;
 			if (st.exists) {
@@ -1091,9 +1147,10 @@ ApplyReport applyLayout(const Layout &layout, bool dryRun)
 				if (part.role == PartRole::Overlay)
 					added.insert(part.overlay);
 				else
-					addedOther << QString::fromLatin1(part.role == PartRole::Layers
-										  ? "Scenes.Part.layers"
-										  : "Scenes.Part.camera");
+					addedOther << QString::fromLatin1(
+						part.role == PartRole::Layers   ? "Scenes.Part.layers"
+						: part.role == PartRole::Screen ? "Scenes.Part.screen"
+										: "Scenes.Part.camera");
 				++sceneReport.changes;
 			}
 			if (!dryRun && adds && (page || part.role == PartRole::Camera)) {
@@ -1118,6 +1175,9 @@ ApplyReport applyLayout(const Layout &layout, bool dryRun)
 							setOwnedTransform(item, part.key, t);
 						}
 						obs_sceneitem_set_visible(item, !part.hidden);
+						// the screen is the picture behind everything else in the scene
+						if (part.role == PartRole::Screen)
+							obs_sceneitem_set_order(item, OBS_ORDER_MOVE_BOTTOM);
 					}
 					made << QString::fromStdString(part.key);
 					obs_source_release(src);
@@ -1379,15 +1439,14 @@ obs_source_t *PreviewKit::scene(const ScenePlan &plan, const BuildChoices &choic
 #endif
 			break;
 		case PartRole::Overlay:
-		case PartRole::Layers: {
+		case PartRole::Layers:
+		case PartRole::Screen: {
 			const QString k = roleOf(part, plan.tpl);
 			src = find(k);
 			const QString url = pageUrl(part, layout);
 			if (!src && !url.isEmpty() && hasInputType(kBrowserId)) {
 				OBSDataAutoRelease s = obs_data_create();
-				obs_data_set_string(s, "url", url.toUtf8().constData());
-				obs_data_set_int(s, "width", 1920);
-				obs_data_set_int(s, "height", 1080);
+				browserPageSettings(s, url, cw, ch, false);
 				src = keep(obs_source_create_private(kBrowserId, "BluFox preview overlay", s), k);
 			}
 			break;

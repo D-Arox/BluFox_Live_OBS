@@ -226,6 +226,56 @@ void testVertical()
 	CHECK(old.verticalScenes.isEmpty());
 }
 
+// Starting soon / BRB / Ending drawn by BluFox (scenes[].screen, screenUrl): read, links checked.
+void testScreens()
+{
+	const QString page = QStringLiteral("https://live.blufox-studio.com/o/") + kToken;
+	const QString screen =
+		QStringLiteral("https://live.blufox-studio.com/o/screen/w1/abcdefghijklmnopqrstuvwxyz012345");
+	const QString layers =
+		QStringLiteral("https://live.blufox-studio.com/o/layers/w1/abcdefghijklmnopqrstuvwxyz012345");
+	const QString scenes =
+		QStringLiteral(
+			R"("scenes":[)"
+			R"({"id":"starting","template":"starting-soon","name":"","items":[],"screen":"look",)"
+			R"("screenUrl":"%1?scene=starting","vertical":{"items":[],"cameras":[],"screenUrl":"%1?scene=starting&format=vertical"}},)"
+			R"({"id":"brb","template":"be-right-back","name":"","items":[{"overlayId":"s1","kind":"screens","x":0,"y":0,)"
+			R"("width":1920,"height":1080,"url":"%3?scene=brb","z":-1}],"screen":"overlay","screenUrl":"%1?scene=brb"},)"
+			R"({"id":"ending","template":"ending","name":"","items":[],"screen":"look","screenUrl":"%2?scene=ending"},)"
+			R"({"id":"game","template":"gameplay","name":"","items":[],"screen":"sideways"}])")
+			.arg(screen, layers, page);
+	const QByteArray json =
+		QStringLiteral(R"({"version":5,"sentAt":null,"overlaysChangedAt":null,"links":true,"overlays":[],%1})")
+			.arg(scenes)
+			.toUtf8();
+	Layout l;
+	CHECK(parseLayout(json, l));
+	CHECK_EQ(l.scenes.size(), qsizetype(4));
+	if (l.scenes.size() != 4)
+		return;
+	CHECK(l.scenes[0].screen == QStringLiteral("look"));
+	CHECK(l.scenes[0].screenUrl == screen + QStringLiteral("?scene=starting"));
+	CHECK(l.verticalScenes[0].screenUrl == screen + QStringLiteral("?scene=starting&format=vertical"));
+	const auto in = sceneLayoutIn(l.scenes[0]);
+	CHECK(in && in->screenDrawn && in->hasScreenPage);
+	CHECK(verticalSceneIn(l.verticalScenes[0]).hasScreenPage);
+	// a screen overlay among the items: drawn, but no screen page (only "look" has one)
+	CHECK(l.scenes[1].screen == QStringLiteral("overlay"));
+	CHECK(l.scenes[1].screenUrl.isEmpty());
+	const auto brb = sceneLayoutIn(l.scenes[1]);
+	CHECK(brb && brb->screenDrawn && !brb->hasScreenPage);
+	// a layers link is not a screen page (so the builder's own text stays); an unknown value is no screen
+	CHECK(l.scenes[2].screen.isEmpty() && l.scenes[2].screenUrl.isEmpty());
+	CHECK(l.scenes[3].screen.isEmpty());
+	const auto game = sceneLayoutIn(l.scenes[3]);
+	CHECK(game && !game->screenDrawn);
+	// without links no BluFox page reaches OBS: the builder's own background and text stay
+	Layout off;
+	CHECK(parseLayout(QByteArray(json).replace("\"links\":true", "\"links\":false"), off));
+	CHECK(off.scenes[0].screen.isEmpty() && off.scenes[0].screenUrl.isEmpty());
+	CHECK(off.scenes[1].screen.isEmpty());
+}
+
 // A kind this plugin has no name for (the overlay pack's, Live 3.0's) stays: its page draws itself.
 void testOtherKinds()
 {
@@ -351,6 +401,7 @@ int main()
 	testSceneOverlayUrls();
 	testScenes();
 	testVertical();
+	testScreens();
 	testOverlayUrls();
 	testParse();
 	testLinksOff();

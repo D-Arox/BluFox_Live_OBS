@@ -192,9 +192,21 @@ hidden).
   camera box (filled with the middle of the camera's picture, cropped to the box's shape), every overlay of the scene
   bottom to top as a full-frame 1920 × 1080 browser source at 0,0 with that scene's link, hidden where it is
   hidden in the Studio, and the layers page on top. The page draws the box at its place, size, rotation and opacity,
-  so OBS applies none of them again (no crop, no offset, no turn). Each scene's transition goes into OBS's own
+  so OBS applies none of them again (no crop, no offset, no turn).
+  Starting soon, Be right back and Ending also carry `screen` (`placed`, `overlay` or `look`): BluFox draws the
+  screen in the channel's look, exactly as the Studio shows it, so the builder adds no background or text of its own
+  (and takes out the ones an earlier build added). `overlay`: the channel's screens overlay is the first item;
+  `look`: `screenUrl` (`…/o/screen/<workspace>/<signature>?scene=<id>`, the layers page's rules) is placed under
+  every other source. Without links, or with a `screenUrl` that is not exactly that, the template's own background
+  and text stay. Each scene's transition goes into OBS's own
   "Transition Override" of that scene, unless the streamer set a different one in OBS. The streamer's own scenes
   (`template: null`) are not built.
+- Every BluFox page (overlay, layers, screen) is a browser source exactly the size of OBS's base canvas (2560 × 1440
+  on a 1440p canvas; 1080 × 1920 in the vertical picture), so OBS never scales it: the page lays out its
+  1920 × 1080 picture and draws it at that size. Its frame rate is the canvas's ("Use custom frame rate" off), and
+  it keeps running while hidden ("Shutdown source when not visible" and "Refresh browser when scene becomes active"
+  off), so a scene switch never reloads it. Apply brings sources from earlier builds to that size and those
+  settings. A crop given in page pixels (the templates' chat above the camera) is scaled to the page's size.
 - `url` is the overlay's private page. It is used only when it is `https://<…>.blufox-studio.com/o/<token>` (port 443,
   a token of 20 to 128 letters, digits, `-` or `_`, no query but `product=live`, no fragment); anything else is dropped
   and that overlay is left out. The link goes only into a browser source's settings inside OBS's own scene collection,
@@ -213,7 +225,8 @@ hidden).
   (`…/o/layers/<workspace>/<signature>?scene=<id>&format=vertical`). Links that are not exactly that are dropped, as
   above. When `on` is true and the streamer applies the layout (or builds the scenes), the plugin makes one vertical
   scene per builder scene: the game picture cropped to the middle, the camera with its crop, each overlay as a muted
-  full-frame 1080 × 1920 browser source (sounds stay with the landscape pages), the layers page on top; a combined chat
+  full-frame 1080 × 1920 browser source (sounds stay with the landscape pages), the layers page on top, and for
+  `screen: look` the vertical `screenUrl` (`…&format=vertical`) at the bottom; a combined chat
   is left out (the vertical picture can go to Twitch). The vertical picture follows the program scene.
   - OBS 31.1 and newer: an OBS canvas "BluFox vertical" (libobs canvas API). OBS's Enhanced Broadcasting can send it to
     Twitch as the additional canvas (OBS 32 or newer, set in OBS's own stream settings), and a BluFox destination

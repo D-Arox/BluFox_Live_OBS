@@ -59,6 +59,12 @@ struct LayoutScene {
 	QString transitionKind; // "cut" or "fade"
 	int transitionMs = 0;
 	QString layersUrl; // empty: none, or not that scene's layers page
+	// What draws the screen of Starting soon / BRB / Ending ("placed", "overlay"
+	// or "look"); empty: an older BluFox, another scene, no links, or "look"
+	// without a valid page. Set: the scene's pages draw the whole picture, so the
+	// builder adds no background or text of its own.
+	QString screen;
+	QString screenUrl; // "look": the page that draws the screen (under everything)
 };
 
 struct LayoutVerticalScene {
@@ -67,6 +73,7 @@ struct LayoutVerticalScene {
 	QVector<LayoutVerticalItem> items; // positions in the 1080 x 1920 frame
 	QVector<VerticalCameraIn> cameras;
 	QString layersUrl; // empty: none, or not a vertical layers page
+	QString screenUrl; // the screen page of the 1080 x 1920 picture, or empty
 	bool arranged = false;
 };
 

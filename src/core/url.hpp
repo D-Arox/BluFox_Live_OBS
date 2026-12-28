@@ -56,6 +56,9 @@ bool isLiveVerticalOverlayUrl(std::string_view url);
 // A scene's own-layers page (/o/layers/<workspace>/<signature>?scene=<id>[&format=vertical]).
 // 'vertical': format=vertical is required; otherwise it must not be there.
 bool isLiveLayersUrl(std::string_view url, bool vertical);
+// A scene's screen page (Starting soon, BRB, Ending drawn in the channel's look):
+// the same as a layers page under /o/screen/<workspace>/<signature>.
+bool isLiveScreenUrl(std::string_view url, bool vertical);
 
 // The BluFox token may only ever be sent to a URL on blufoxAllowlist(). The
 // HTTP client refuses any request with a token to anywhere else.
