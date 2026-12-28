@@ -372,6 +372,9 @@ night","items":[],"transition":{"kind":"wipe","ms":9}},)"
 
 	CHECK(findScene(l, SceneTemplate::Gameplay) == &g);
 	CHECK(findScene(l, SceneTemplate::Ending) == nullptr);
+	CHECK(!sceneDeletedInStudio(l, SceneTemplate::Gameplay));
+	CHECK(sceneDeletedInStudio(l, SceneTemplate::Ending));
+	CHECK(!sceneDeletedInStudio(Layout{}, SceneTemplate::Ending));
 	CHECK(sceneItemUrl(l, QStringLiteral("game"), QStringLiteral("c1")) == page + QStringLiteral("?scene=game"));
 	CHECK(sceneItemUrl(l, QStringLiteral("starting"), QStringLiteral("c1")).isEmpty());
 

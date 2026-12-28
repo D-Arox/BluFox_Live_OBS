@@ -669,6 +669,16 @@ void SceneBuilderDialog::loadLayout()
 		if (ok) {
 			layout_ = SceneSync::instance().layout();
 			layoutLoaded_ = true;
+			// Scenes deleted in the Studio start unticked (the streamer can still tick one)
+			for (Tile &tile : tiles_) {
+				if (!sceneDeletedInStudio(layout_, tile.tpl))
+					continue;
+				tile.button->setChecked(false);
+				tile.button->setToolTip(T("Scenes.Pick.DeletedInStudio"));
+				tile.button->setAccessibleDescription(T("Scenes.Pick.DeletedInStudio"));
+			}
+			if (page_ == Scenes)
+				refreshTiles();
 		}
 		if (page_ == Preview) {
 			refreshPreview();
