@@ -315,6 +315,11 @@ const LayoutScene *findScene(const Layout &layout, SceneTemplate tpl)
 	return nullptr;
 }
 
+bool sceneDeletedInStudio(const Layout &layout, SceneTemplate tpl)
+{
+	return !layout.scenes.isEmpty() && findScene(layout, tpl) == nullptr;
+}
+
 QString sceneItemUrl(const Layout &layout, const QString &sceneId, const QString &overlayId)
 {
 	for (const LayoutScene &s : layout.scenes)

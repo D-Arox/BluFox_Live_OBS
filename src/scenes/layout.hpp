@@ -102,6 +102,11 @@ std::optional<SceneLayoutIn> sceneLayoutIn(const LayoutScene &scene);
 // The scene of a template, or null.
 const LayoutScene *findScene(const Layout &layout, SceneTemplate tpl);
 
+// BluFox Live 3.1: the streamer deleted this template's scene in the Studio. True when the
+// layout lists scenes (every BluFox that sends scenes sends all five it has) and none fills
+// this template; false without scenes (an older BluFox, or no layout).
+bool sceneDeletedInStudio(const Layout &layout, SceneTemplate tpl);
+
 // The link of an overlay's page in a scene (empty: none).
 QString sceneItemUrl(const Layout &layout, const QString &sceneId, const QString &overlayId);
 
